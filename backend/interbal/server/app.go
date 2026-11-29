@@ -1,0 +1,57 @@
+package server
+
+import (
+	"backend/interbal/config"
+	"backend/interbal/http/handlers"
+	"backend/interbal/http/middleware"
+	"backend/interbal/http/routes"
+	"backend/interbal/repositories"
+	services "backend/interbal/services"
+	"context"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/cors"
+	"github.com/gofiber/fiber/v3/middleware/logger"
+	recovermw "github.com/gofiber/fiber/v3/middleware/recover"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func New(ctx context.Context, cfg config.Config, db *pgxpool.Pool) *fiber.App {
+	app := fiber.New()
+
+	app.Use(logger.New())
+	app.Use(recovermw.New())
+	app.Use(cors.New(cors.Config{
+		AllowOrigins:     []string{cfg.FrontendURL},
+		AllowCredentials: true,
+		AllowMethods:     []string{"GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization"},
+	}))
+
+	userRepo := repositories.NewUserRepository(db)
+	submissionRepo := repositories.NewSubmissionRepository(db)
+
+	authService := services.NewAuthService(cfg)
+	n8nService := services.NewN8NService(cfg)
+
+	// 初始化并启动后台 Worker
+	jobWorker := services.NewJobWorker(db, n8nService)
+	go jobWorker.Start(ctx)
+
+	authHandler := handlers.NewAuthHandler(cfg, authService, userRepo)
+	submissionHandler := handlers.NewSubmissionHandler(submissionRepo, n8nService)
+	adminSubmissionHandler := handlers.NewAdminSubmissionHandler(submissionRepo)
+	githubWebhookHandler := handlers.NewGitHubWebhookHandler(cfg, db, userRepo)
+
+	authMiddleware := middleware.NewAuthMiddleWare(cfg, authService, userRepo)
+
+	routes.Register(app, routes.RouteDependencies{
+		AuthHandler:            authHandler,
+		AuthMiddleware:         authMiddleware,
+		SubmissionHandler:      submissionHandler,
+		AdminSubmissionHandler: adminSubmissionHandler,
+		GitHubWebhookHandler:   githubWebhookHandler,
+	})
+
+	return app
+}
