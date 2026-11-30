@@ -9,6 +9,7 @@ import { useState } from "react";
 import { Card, CardContent } from "../ui/card";
 import { ReadinessBadge } from "../shared/readiness-badge";
 import AdminStatusBadge from "../shared/admin-status-badge";
+import { RiskLevelBadge } from "../shared/risk-level-badge";
 import { formatDate } from "@/lib/utils";
 import { Button } from "../ui/button";
 import SubmissionDetails from "./submission-details-dialog";
@@ -122,9 +123,9 @@ function AdminSubmissionsClient({
   return (
     <main className={mainClass}>
       <section className={pageHeaderClass}>
-        <h1 className={pageTitleClass}>入驻审核队列</h1>
+        <h1 className={pageTitleClass}>变更发布审核队列</h1>
         <p className={pageDescriptionClass}>
-          集中查看客户申请和 AI 评估结果，并完成审核决策。
+          集中查看 Git 分支变更、AI 风险定级与合规结果，并完成发布审批决策。
         </p>
       </section>
 
@@ -135,9 +136,10 @@ function AdminSubmissionsClient({
               <table className={tableClass}>
                 <thead className={tableHeadClass}>
                   <tr>
-                    <th className={tableHeaderCellClass}>客户</th>
-                    <th className={tableHeaderCellClass}>服务类型</th>
-                    <th className={tableHeaderCellClass}>资料完整度</th>
+                    <th className={tableHeaderCellClass}>提交人 / 仓库</th>
+                    <th className={tableHeaderCellClass}>分支 / 类型</th>
+                    <th className={tableHeaderCellClass}>合规状态</th>
+                    <th className={tableHeaderCellClass}>风险等级</th>
                     <th className={tableHeaderCellClass}>审核状态</th>
                     <th className={tableHeaderCellClass}>提交时间</th>
                     <th className={tableHeaderCellClass}>操作</th>
@@ -147,27 +149,45 @@ function AdminSubmissionsClient({
                   {submissions.map((submission) => {
                     const isPending = pendingSubmissionId === submission.id;
                     const isApproved = submission.admin_status === "approved";
+                    const isAutoApproved =
+                      submission.admin_status === "auto_approved";
                     const isRejected = submission.admin_status === "rejected";
+                    const isTerminal =
+                      isApproved || isAutoApproved || isRejected;
+                    const isGitHub = submission.source === "github_webhook";
 
                     return (
                       <tr className={tableRowClass} key={submission.id}>
                         <td className={tableCellClass}>
                           <div className={clientInfoClass}>
                             <span className={clientNameClass}>
-                              {submission.client_name}
+                              {isGitHub && submission.repo_name
+                                ? submission.repo_name
+                                : submission.client_name}
                             </span>
                             <span className={clientEmailClass}>
-                              {submission.client_email}
+                              {isGitHub
+                                ? `@${submission.client_name}${submission.commit_sha ? ` · ${submission.commit_sha.slice(0, 7)}` : ""}`
+                                : submission.client_email}
                             </span>
                           </div>
                         </td>
                         <td className={mutedTableCellClass}>
-                          {formatServicePackage(submission.service_package)}
+                          {isGitHub ? (
+                            <span className="font-mono text-xs text-foreground">
+                              {submission.branch_name || "-"}
+                            </span>
+                          ) : (
+                            formatServicePackage(submission.service_package)
+                          )}
                         </td>
                         <td className={tableCellClass}>
                           <ReadinessBadge
                             status={submission.readiness_status}
                           />
+                        </td>
+                        <td className={tableCellClass}>
+                          <RiskLevelBadge level={submission.risk_level} />
                         </td>
                         <td className={tableCellClass}>
                           <AdminStatusBadge status={submission.admin_status} />
@@ -185,17 +205,21 @@ function AdminSubmissionsClient({
                               查看
                             </Button>
                             <Button
-                              disabled={isPending || isApproved || isRejected}
+                              disabled={isPending || isTerminal}
                               className={tableButtonClass}
                               type="button"
                               onClick={() =>
                                 updateStatus(submission.id, "approved")
                               }
                             >
-                              {isApproved ? "已通过" : "通过"}
+                              {isAutoApproved
+                                ? "自动放行"
+                                : isApproved
+                                  ? "已通过"
+                                  : "通过"}
                             </Button>
                             <Button
-                              disabled={isPending || isApproved || isRejected}
+                              disabled={isPending || isTerminal}
                               className={tableButtonClass}
                               onClick={() =>
                                 updateStatus(submission.id, "rejected")
@@ -214,9 +238,9 @@ function AdminSubmissionsClient({
             </div>
           ) : (
             <div className={emptyStateClass}>
-              <p className={emptyTitleClass}>暂无申请记录</p>
+              <p className={emptyTitleClass}>暂无变更记录</p>
               <p className={emptyDescriptionClass}>
-                客户提交入驻申请后，将在这里进入审核队列。
+                GitHub 仓库有新提交或手动发起变更后，将在这里进入审核队列。
               </p>
             </div>
           )}

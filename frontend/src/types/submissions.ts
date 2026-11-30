@@ -1,5 +1,6 @@
-export type ReadinessStatus = "ready" | "missing_info";
-export type AdminStatus = "pending" | "approved" | "rejected";
+export type ReadinessStatus = "analyzing" | "ready" | "missing_info" | "failed";
+export type AdminStatus = "pending" | "approved" | "auto_approved" | "rejected";
+export type RiskLevel = "low" | "medium" | "high";
 
 export type Submission = {
   id: string;
@@ -15,6 +16,14 @@ export type Submission = {
   ai_summary: string;
   recommended_next_action: string;
   admin_status: AdminStatus;
+  source: string;
+  repo_name: string;
+  branch_name: string;
+  commit_sha: string;
+  pr_number: number;
+  pr_url: string;
+  changed_files: string[];
+  risk_level: RiskLevel;
   created_at: string;
   updated_at: string;
 };
