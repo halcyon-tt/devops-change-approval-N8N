@@ -263,6 +263,12 @@
               "name": "diff_summary",
               "value": "无代码 Diff（手动提交或未拉取到 Diff）",
               "type": "string"
+            },
+            {
+              "id": "a1b2c3d4-1111-4222-8333-000000000009",
+              "name": "policy",
+              "value": "={{ $json.body.policy || { auto_approve_low_risk: true, require_tests: true, sensitive_paths: ['migrations/', 'auth/', 'middleware/'], custom_rules: '' } }}",
+              "type": "object"
             }
           ]
         },
@@ -373,7 +379,7 @@
     {
       "parameters": {
         "promptType": "define",
-        "text": "=你是一名严谨的 DevOps 变更合规审查官（Change Compliance Reviewer）。\n\n你的职责是审核本次变更提交（可能是 GitHub 代码提交/PR，也可能是人工紧急变更单），判断它是否满足上线合规要求、评估风险等级，并给出清晰的审查摘要。\n\n只能依据提供的上下文数据进行判断，不得编造不存在的文件或测试结果。\n\n一、合规状态判定规则（readiness_status）：\n- 仅当变更说明（project_goal / Commit Message）清晰、且未发现明显安全/合规缺失时，标记为 \"ready\"。\n- 若出现以下任一情况，标记为 \"missing_info\"：\n  1. 提交说明过于模糊（如仅写了 \"fix\"、\"update\"、\"test\" 等无法理解改动目的的描述）\n  2. 修改了数据库迁移文件（migrations/*.sql）但未说明回滚方案或影响范围\n  3. 代码 Diff 中疑似包含硬编码密钥、Token、密码或 .env 敏感文件\n  4. 修改了核心鉴权/支付/权限代码却未附带对应测试文件改动\n  5. 人工提交缺少必要信息\n\n二、风险等级判定规则（risk_level）：\n- \"low\"：仅修改文档（README/.md）、注释、样式或非核心展示文案，且说明清晰。\n- \"medium\"：常规业务代码或前端组件修改，风险可控，无敏感/破坏性操作。\n- \"high\"：涉及数据库 Schema 变更（migrations）、鉴权/安全逻辑（auth/middleware/webhook 验签）、生产配置、删除操作（DROP/DELETE）或疑似密钥泄露。\n\n三、字段输出要求：\n- changed_files：必须为数组，直接列出本次改动的文件路径（若无则输出 []）。\n- missing_items：必须为数组；若 readiness_status 为 \"ready\" 则为 []，否则列出具体不合规项。\n- ai_summary：1~2 句简洁客观的技术摘要，说明改了什么文件、核心意图与风险点。\n- recommended_next_action：1 句明确建议（低风险就绪可建议自动/快速放行；高风险或缺失信息建议人工复核或补充说明/测试）。\n\n---\n变更上下文：\n- 来源：{{ $json.source }}\n- 提交人：{{ $json.client_name }} ({{ $json.client_email }})\n- 仓库 / 套餐：{{ $json.repo_name || $json.service_package }}\n- 分支：{{ $json.branch_name || 'N/A' }}\n- Commit SHA：{{ $json.commit_sha || 'N/A' }}\n- 链接：{{ $json.pr_url || $json.assets_provided }}\n- 变更说明 / Commit Message：\n{{ $json.project_goal }}\n\n- 改动文件列表：\n{{ JSON.stringify($json.changed_files) }}\n\n- 代码 Diff 摘要：\n{{ $json.diff_summary }}\n",
+        "text": "=你是一名严谨的 DevOps 变更合规审查官（Change Compliance Reviewer）。\n\n你的职责是审核本次变更提交（可能是 GitHub 代码提交/PR，也可能是人工紧急变更单），判断它是否满足上线合规要求、评估风险等级，并给出清晰的审查摘要。\n\n只能依据提供的上下文数据进行判断，不得编造不存在的文件或测试结果。\n\n一、当前仓库专属策略（Policy）：\n- 强制要求业务代码附带测试（require_tests）：{{ $json.policy?.require_tests ?? true }}\n- 高危敏感目录前缀（命中任一前缀即必须判定 risk_level 为 \"high\"）：{{ JSON.stringify($json.policy?.sensitive_paths ?? ['migrations/', 'auth/', 'middleware/']) }}\n- 团队自定义补充规则：\n{{ $json.policy?.custom_rules || '无额外自定义规则' }}\n\n二、合规状态判定规则（readiness_status）：\n- 仅当变更说明（project_goal / Commit Message）清晰、且满足上述策略与安全要求时，标记为 \"ready\"。\n- 若出现以下任一情况，标记为 \"missing_info\"：\n  1. 提交说明过于模糊（如仅写了 \"fix\"、\"update\"、\"test\" 等无法理解改动目的的描述）\n  2. 修改了数据库迁移文件（migrations/*.sql）但未说明回滚方案或影响范围\n  3. 代码 Diff 中疑似包含硬编码密钥、Token、密码或 .env 敏感文件\n  4. 当 require_tests 为 true 时，修改了核心业务代码却未附带对应测试文件改动（仅改文档/配置/前端样式除外）\n  5. 违反了“团队自定义补充规则”中的要求\n  6. 人工提交缺少必要信息\n\n三、风险等级判定规则（risk_level）：\n- \"low\"：仅修改文档（README/.md）、注释、样式或非核心展示文案，且说明清晰。\n- \"medium\"：常规业务代码或前端组件修改，未命中敏感目录，风险可控。\n- \"high\"：命中了“高危敏感目录前缀”、涉及删除操作（DROP/DELETE）或疑似密钥泄露。\n\n四、字段输出要求：\n- changed_files：必须为数组，直接列出本次改动的文件路径（若无则输出 []）。\n- missing_items：必须为数组；若 readiness_status 为 \"ready\" 则为 []，否则列出具体不合规项。\n- ai_summary：1~2 句简洁客观的技术摘要，说明改了什么文件、核心意图与风险点。\n- recommended_next_action：1 句明确建议（低风险就绪可建议自动/快速放行；高风险或缺失信息建议人工复核或补充说明/测试）。\n\n---\n变更上下文：\n- 来源：{{ $json.source }}\n- 提交人：{{ $json.client_name }} ({{ $json.client_email }})\n- 仓库 / 套餐：{{ $json.repo_name || $json.service_package }}\n- 分支：{{ $json.branch_name || 'N/A' }}\n- Commit SHA：{{ $json.commit_sha || 'N/A' }}\n- 链接：{{ $json.pr_url || $json.assets_provided }}\n- 变更说明 / Commit Message：\n{{ $json.project_goal }}\n\n- 改动文件列表：\n{{ JSON.stringify($json.changed_files) }}\n\n- 代码 Diff 摘要：\n{{ $json.diff_summary }}\n",
         "hasOutputParser": true,
         "batching": {}
       },
@@ -425,6 +431,12 @@
               "name": "missing_items",
               "value": "={{ $json.output.missing_items }}",
               "type": "array"
+            },
+            {
+              "id": "b1d34e00-fd12-46d3-ba1a-e33fafb476bd",
+              "name": "diff_summary",
+              "value": "={{ $('Normalize Webhook Submission').first().json.source === 'github_webhook' && $('Normalize Webhook Submission').first().json.commit_sha ? ($('Build GitHub AI Context').first().json.diff_summary || '') : '' }}",
+              "type": "string"
             }
           ]
         },

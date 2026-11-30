@@ -1,0 +1,5 @@
+ALTER TABLE submissions
+  ADD COLUMN IF NOT EXISTS diff_summary TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE repo_policies
+  ADD COLUMN IF NOT EXISTS auto_merge_low_risk BOOLEAN NOT NULL DEFAULT false;

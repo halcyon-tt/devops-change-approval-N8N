@@ -2,17 +2,22 @@ package services
 
 import (
 	"backend/interbal/models"
+	"backend/interbal/repositories"
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type JobWorker struct {
-	db         *pgxpool.Pool
-	n8nService *N8NService
+	db          *pgxpool.Pool
+	n8nService  *N8NService
+	policyRepo  *repositories.PolicyRepository
+	ghStatus    *GitHubStatusService
+	frontendURL string
 }
 
 type queuedJob struct {
@@ -23,8 +28,20 @@ type queuedJob struct {
 	MaxAttempts  int
 }
 
-func NewJobWorker(db *pgxpool.Pool, n8nService *N8NService) *JobWorker {
-	return &JobWorker{db: db, n8nService: n8nService}
+func NewJobWorker(
+	db *pgxpool.Pool,
+	n8nService *N8NService,
+	policyRepo *repositories.PolicyRepository,
+	ghStatus *GitHubStatusService,
+	frontendURL string,
+) *JobWorker {
+	return &JobWorker{
+		db:          db,
+		n8nService:  n8nService,
+		policyRepo:  policyRepo,
+		ghStatus:    ghStatus,
+		frontendURL: strings.TrimRight(frontendURL, "/"),
+	}
 }
 
 func (w *JobWorker) Start(ctx context.Context) {
@@ -159,6 +176,12 @@ func (w *JobWorker) handleComplianceCheck(ctx context.Context, submissionID stri
 		return fmt.Errorf("load submission %s: %w", submissionID, err)
 	}
 
+	policy, err := w.policyRepo.FindByRepoOrDefault(ctx, input.RepoName)
+	if err != nil {
+		return fmt.Errorf("load repo policy: %w", err)
+	}
+	input.Policy = policy
+
 	res, err := w.n8nService.CheckReadiness(ctx, input)
 	if err != nil {
 		return err
@@ -174,15 +197,15 @@ func (w *JobWorker) handleComplianceCheck(ctx context.Context, submissionID stri
 		res.ChangedFiles = []string{}
 	}
 
-	//自动审批分流判断
+	// 自动审批分流判断（遵循仓库策略配置）
 	adminStatus := models.AdminStatusPending
 	action := "ai_checked"
-	if res.ReadinessStatus == models.ReadinessStatusReady && riskLevel == models.RiskLevelLow {
+	if policy.AutoApproveLowRisk && res.ReadinessStatus == models.ReadinessStatusReady && riskLevel == models.RiskLevelLow {
 		adminStatus = models.AdminStatusAutoApproved
 		action = "auto_approved"
 	}
 
-	//同一事务内更新submissions并写入audit_logs
+	// 同一事务内更新 submissions 并写入 audit_logs
 	tx, err := w.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -198,10 +221,11 @@ func (w *JobWorker) handleComplianceCheck(ctx context.Context, submissionID stri
 		    risk_level = $6,
 		    changed_files = $7,
 		    admin_status = $8,
+		    diff_summary = $9,
 		    updated_at = NOW()
 		WHERE id = $1
 	`, submissionID, res.ReadinessStatus, res.MissingItems, res.AISummary,
-		res.RecommendedNextAction, riskLevel, res.ChangedFiles, adminStatus); err != nil {
+		res.RecommendedNextAction, riskLevel, res.ChangedFiles, adminStatus, res.DiffSummary); err != nil {
 		return fmt.Errorf("update submission: %w", err)
 	}
 
@@ -211,22 +235,83 @@ func (w *JobWorker) handleComplianceCheck(ctx context.Context, submissionID stri
 		`, submissionID, action, res.ReadinessStatus, riskLevel); err != nil {
 		return fmt.Errorf("insert audit log: %w", err)
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+
+	// 回写 GitHub Commit Status（决定 PR 是否放行或阻塞）
+	if w.ghStatus != nil && input.Source == "github_webhook" {
+		targetURL := w.frontendURL + "/submissions"
+		switch {
+		case adminStatus == models.AdminStatusAutoApproved:
+			_ = w.ghStatus.SetCommitStatus(ctx, input.RepoName, input.CommitSHA, "success", "Auto-PR Gate: 低风险合规，已自动放行", targetURL)
+			if policy.AutoMergeLowRisk && input.PRNumber > 0 {
+				if mergeErr := w.ghStatus.MergePullRequest(ctx, input.RepoName, input.PRNumber, input.ProjectGoal); mergeErr != nil {
+					log.Printf("auto merge PR #%d failed: %v", input.PRNumber, mergeErr)
+				} else {
+					_, _ = w.db.Exec(ctx, `
+						INSERT INTO audit_logs (submission_id, actor_id, action, detail)
+						VALUES ($1, NULL, 'auto_merged', jsonb_build_object('pr_number', $2::int))
+					`, submissionID, input.PRNumber)
+				}
+			}
+		case res.ReadinessStatus == models.ReadinessStatusMissingInfo:
+			_ = w.ghStatus.SetCommitStatus(ctx, input.RepoName, input.CommitSHA, "failure", "Auto-PR Gate: 合规检查未通过，请查看缺失项", targetURL)
+			if input.PRNumber > 0 && len(res.MissingItems) > 0 {
+				comment := fmt.Sprintf("### ❌ Auto-PR 合规检查未通过\n\n**风险等级**：`%s`\n\n**待补充 / 不合规项**：\n- %s\n\n**AI 建议**：%s",
+					riskLevel, strings.Join(res.MissingItems, "\n- "), res.RecommendedNextAction)
+				_ = w.ghStatus.CreatePRComment(ctx, input.RepoName, input.PRNumber, comment)
+			}
+		default:
+			_ = w.ghStatus.SetCommitStatus(ctx, input.RepoName, input.CommitSHA, "pending", fmt.Sprintf("Auto-PR Gate: %s风险，等待负责人审批", riskLevel), targetURL)
+		}
+	}
+	return nil
 }
 
 func (w *JobWorker) handlePostApprovalNotify(ctx context.Context, submissionID string) error {
 	var input N8NApprovalNotifyInput
+	var reviewComment string
 	input.SubmissionID = submissionID
 
 	err := w.db.QueryRow(ctx, `
-		SELECT repo_name, branch_name, commit_sha, pr_number, pr_url, admin_status, ai_summary
+		SELECT repo_name, branch_name, commit_sha, pr_number, pr_url, admin_status, ai_summary, review_comment
 				FROM submissions
 				WHERE id = $1
 		`, submissionID).Scan(&input.RepoName, &input.BranchName, &input.CommitSHA,
-		&input.PRNumber, &input.PRURL, &input.AdminStatus, &input.AISummary)
+		&input.PRNumber, &input.PRURL, &input.AdminStatus, &input.AISummary, &reviewComment)
 
 	if err != nil {
 		return fmt.Errorf("load submission for notify: %w", err)
 	}
+
+	// 回写 GitHub PR 最终审批状态与评论
+	if w.ghStatus != nil && input.RepoName != "" && input.CommitSHA != "" {
+		targetURL := w.frontendURL + "/submissions"
+		if input.AdminStatus == models.AdminStatusApproved || input.AdminStatus == models.AdminStatusAutoApproved {
+			_ = w.ghStatus.SetCommitStatus(ctx, input.RepoName, input.CommitSHA, "success", "Auto-PR Gate: 负责人已审批通过", targetURL)
+			if input.PRNumber > 0 {
+				msg := "### ✅ Auto-PR 审批已通过\n\n负责人已放行本次变更，可以合并。"
+				if reviewComment != "" {
+					msg += "\n\n**审批意见**：" + reviewComment
+				}
+				_ = w.ghStatus.CreatePRComment(ctx, input.RepoName, input.PRNumber, msg)
+			}
+		} else if input.AdminStatus == models.AdminStatusRejected {
+			desc := "Auto-PR Gate: 负责人已打回本次变更"
+			if reviewComment != "" {
+				desc = "Auto-PR Gate 已打回: " + reviewComment
+			}
+			_ = w.ghStatus.SetCommitStatus(ctx, input.RepoName, input.CommitSHA, "failure", desc, targetURL)
+			if input.PRNumber > 0 {
+				msg := "### ❌ Auto-PR 审批被打回\n\n请根据意见修改并重新推送代码。"
+				if reviewComment != "" {
+					msg += "\n\n**打回原因**：" + reviewComment
+				}
+				_ = w.ghStatus.CreatePRComment(ctx, input.RepoName, input.PRNumber, msg)
+			}
+		}
+	}
+
 	return w.n8nService.NotifyApproval(ctx, input)
 }

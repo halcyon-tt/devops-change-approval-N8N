@@ -2,17 +2,20 @@
 
 import {
   AdminStatus,
+  RepoPolicy,
   Submission,
   UpdateSubmissionStatusResponse,
 } from "@/types/submissions";
 import { useState } from "react";
-import { Card, CardContent } from "../ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { ReadinessBadge } from "../shared/readiness-badge";
 import AdminStatusBadge from "../shared/admin-status-badge";
 import { RiskLevelBadge } from "../shared/risk-level-badge";
 import { formatDate } from "@/lib/utils";
 import { Button } from "../ui/button";
+import { Textarea } from "../ui/textarea";
 import SubmissionDetails from "./submission-details-dialog";
+import AdminPolicyDialog from "./admin-policy-dialog";
 import { clientApiFetch } from "@/lib/api/client";
 import { formatServicePackage } from "@/lib/submission-labels";
 
@@ -81,8 +84,10 @@ function replaceSubmission(items: Submission[], nextSubmission: Submission) {
 
 function AdminSubmissionsClient({
   initialSubmissions,
+  initialPolicies,
 }: {
   initialSubmissions: Submission[];
+  initialPolicies: RepoPolicy[];
 }) {
   const [submissions, setSubmissions] = useState(initialSubmissions);
   const [selectedSubmission, setSelectedSubmission] =
@@ -90,19 +95,46 @@ function AdminSubmissionsClient({
   const [pendingSubmissionId, setPendingSubmissionId] = useState<string | null>(
     null,
   );
+  const [rejectTarget, setRejectTarget] = useState<Submission | null>(null);
+  const [rejectComment, setRejectComment] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [filterTab, setFilterTab] = useState<"pending" | "auto" | "all">(
+    "pending",
+  );
+
+  const pendingCount = submissions.filter(
+    (item) => item.admin_status === "pending",
+  ).length;
+  const autoCount = submissions.filter(
+    (item) => item.admin_status === "auto_approved",
+  ).length;
+  const highRiskCount = submissions.filter(
+    (item) => item.risk_level === "high",
+  ).length;
+
+  const visibleSubmissions = submissions.filter((item) => {
+    if (filterTab === "pending") return item.admin_status === "pending";
+    if (filterTab === "auto") return item.admin_status === "auto_approved";
+    return true;
+  });
 
   async function updateStatus(
     currentSubmissionID: string,
     adminStatus: AdminStatus,
+    reviewComment = "",
   ) {
     try {
+      setActionError("");
       setPendingSubmissionId(currentSubmissionID);
 
       const response = await clientApiFetch<UpdateSubmissionStatusResponse>(
         `/admin/submissions/${currentSubmissionID}/status`,
         {
           method: "PATCH",
-          body: JSON.stringify({ admin_status: adminStatus }),
+          body: JSON.stringify({
+            admin_status: adminStatus,
+            review_comment: reviewComment,
+          }),
         },
       );
 
@@ -113,8 +145,12 @@ function AdminSubmissionsClient({
       setSelectedSubmission((current) =>
         current?.id === response.submission.id ? response.submission : current,
       );
+      setRejectTarget(null);
+      setRejectComment("");
     } catch (error) {
-      console.log(error);
+      setActionError(
+        error instanceof Error ? error.message : "更新审批状态失败",
+      );
     } finally {
       setPendingSubmissionId(null);
     }
@@ -122,16 +158,69 @@ function AdminSubmissionsClient({
 
   return (
     <main className={mainClass}>
-      <section className={pageHeaderClass}>
-        <h1 className={pageTitleClass}>变更发布审核队列</h1>
-        <p className={pageDescriptionClass}>
-          集中查看 Git 分支变更、AI 风险定级与合规结果，并完成发布审批决策。
-        </p>
+      <section className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+        <div className={pageHeaderClass}>
+          <h1 className={pageTitleClass}>Auto-PR 审批台</h1>
+          <p className={pageDescriptionClass}>
+            默认聚焦待人工审批的变更，低风险提交由策略自动放行。
+          </p>
+        </div>
+        <AdminPolicyDialog initialPolicies={initialPolicies} />
       </section>
+
+      <section className={statsGridClass}>
+        <Card className={summaryCardClass}>
+          <CardContent className={summaryCardContentClass}>
+            <span className={summaryLabelClass}>待人工审批</span>
+            <span className={summaryValueClass}>{pendingCount}</span>
+          </CardContent>
+        </Card>
+        <Card className={summaryCardClass}>
+          <CardContent className={summaryCardContentClass}>
+            <span className={summaryLabelClass}>已自动放行</span>
+            <span className={summaryValueClass}>{autoCount}</span>
+          </CardContent>
+        </Card>
+        <Card className={summaryCardClass}>
+          <CardContent className={summaryCardContentClass}>
+            <span className={summaryLabelClass}>高风险拦截</span>
+            <span className={summaryValueClass}>{highRiskCount}</span>
+          </CardContent>
+        </Card>
+      </section>
+
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant={filterTab === "pending" ? "default" : "outline"}
+          className="h-9 rounded-none px-4 text-xs shadow-none"
+          onClick={() => setFilterTab("pending")}
+        >
+          待人工审批 ({pendingCount})
+        </Button>
+        <Button
+          type="button"
+          variant={filterTab === "auto" ? "default" : "outline"}
+          className="h-9 rounded-none px-4 text-xs shadow-none"
+          onClick={() => setFilterTab("auto")}
+        >
+          已自动放行 ({autoCount})
+        </Button>
+        <Button
+          type="button"
+          variant={filterTab === "all" ? "default" : "outline"}
+          className="h-9 rounded-none px-4 text-xs shadow-none"
+          onClick={() => setFilterTab("all")}
+        >
+          全部记录 ({submissions.length})
+        </Button>
+      </div>
+
+      {actionError && <p className={errorMessageClass}>{actionError}</p>}
 
       <Card className={tableCardClass}>
         <CardContent className={tableCardContentClass}>
-          {submissions.length ? (
+          {visibleSubmissions.length ? (
             <div className={tableScrollClass}>
               <table className={tableClass}>
                 <thead className={tableHeadClass}>
@@ -146,7 +235,7 @@ function AdminSubmissionsClient({
                   </tr>
                 </thead>
                 <tbody>
-                  {submissions.map((submission) => {
+                  {visibleSubmissions.map((submission) => {
                     const isPending = pendingSubmissionId === submission.id;
                     const isApproved = submission.admin_status === "approved";
                     const isAutoApproved =
@@ -205,7 +294,9 @@ function AdminSubmissionsClient({
                               查看
                             </Button>
                             <Button
-                              disabled={isPending || isTerminal}
+                              disabled={
+                                isPending || isApproved || isAutoApproved
+                              }
                               className={tableButtonClass}
                               type="button"
                               onClick={() =>
@@ -221,12 +312,13 @@ function AdminSubmissionsClient({
                             <Button
                               disabled={isPending || isTerminal}
                               className={tableButtonClass}
-                              onClick={() =>
-                                updateStatus(submission.id, "rejected")
-                              }
+                              onClick={() => {
+                                setRejectTarget(submission);
+                                setRejectComment("");
+                              }}
                               type="button"
                             >
-                              {isRejected ? "已拒绝" : "拒绝"}
+                              {isRejected ? "已打回" : "打回"}
                             </Button>
                           </div>
                         </td>
@@ -246,6 +338,55 @@ function AdminSubmissionsClient({
           )}
         </CardContent>
       </Card>
+
+      {rejectTarget && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-foreground/10 px-4 py-8 backdrop-blur-sm">
+          <div className="mx-auto w-full max-w-lg">
+            <Card className="rounded-none border-border shadow-none">
+              <CardHeader className="border-b border-border pb-4">
+                <CardTitle className="text-xl font-semibold tracking-tight">
+                  填写打回原因
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="grid gap-4 pt-5">
+                <p className="text-sm text-muted-foreground">
+                  仓库：{rejectTarget.repo_name || rejectTarget.client_name}
+                  {rejectTarget.branch_name
+                    ? ` · 分支：${rejectTarget.branch_name}`
+                    : ""}
+                </p>
+                <Textarea
+                  className="min-h-24 rounded-none shadow-none"
+                  value={rejectComment}
+                  onChange={(e) => setRejectComment(e.target.value)}
+                  placeholder="请输入打回原因（将同步展示给提交人并评论到 GitHub PR）"
+                />
+                <div className="flex justify-end gap-2 border-t border-border pt-4">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-10 rounded-none px-4 text-sm shadow-none"
+                    onClick={() => setRejectTarget(null)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={pendingSubmissionId === rejectTarget.id}
+                    className="h-10 rounded-none px-4 text-sm shadow-none"
+                    onClick={() =>
+                      updateStatus(rejectTarget.id, "rejected", rejectComment)
+                    }
+                  >
+                    确认打回
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
 
       <SubmissionDetails
         submission={selectedSubmission}

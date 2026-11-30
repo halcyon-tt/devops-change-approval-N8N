@@ -46,9 +46,9 @@ function SubmissionPageClient({
     <main className={mainClass}>
       <section className={headerSectionClass}>
         <div className={headerTextWrapperClass}>
-          <h1 className={pageTitleClass}>我的变更与合规评估</h1>
+          <h1 className={pageTitleClass}>我的代码提交</h1>
           <p className={pageDescriptionClass}>
-            自动捕获 GitHub 分支提交与 PR，实时查看 AI 风险评估与审批进度。
+            自动同步你在 GitHub 上的分支推送与 PR，查看 AI 风险评估和放行结果。
           </p>
         </div>
         <CreateSubmissionClient onCreated={handleCreated} />

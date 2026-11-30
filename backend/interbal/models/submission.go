@@ -40,6 +40,8 @@ type Submission struct {
 	PRURL                 string    `json:"pr_url"`
 	ChangedFiles          []string  `json:"changed_files"`
 	RiskLevel             string    `json:"risk_level"`
+	ReviewComment         string    `json:"review_comment"`
+	DiffSummary           string    `json:"diff_summary"`
 	CreatedAt             time.Time `json:"created_at"`
 	UpdatedAt             time.Time `json:"updated_at"`
 }

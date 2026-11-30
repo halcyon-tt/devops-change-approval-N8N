@@ -2,6 +2,7 @@ package services
 
 import (
 	"backend/interbal/config"
+	"backend/interbal/models"
 	"backend/interbal/repositories"
 	"bytes"
 	"context"
@@ -45,8 +46,9 @@ type N8NReadinessInput struct {
 	CommitSHA    string `json:"commit_sha,omitempty"`
 	PRNumber     int    `json:"pr_number,omitempty"`
 	PRURL        string `json:"pr_url,omitempty"`
-	AdminStatus  string `json:"admin_status"`
-	AISummary    string `json:"ai_summary"`
+	AdminStatus  string             `json:"admin_status"`
+	AISummary    string             `json:"ai_summary"`
+	Policy       *models.RepoPolicy `json:"policy,omitempty"`
 }
 
 type N8NReadinessResult struct {
@@ -57,6 +59,7 @@ type N8NReadinessResult struct {
 
 	RiskLevel    string   `json:"risk_level"`
 	ChangedFiles []string `json:"changed_files"`
+	DiffSummary  string   `json:"diff_summary"`
 }
 
 func NewN8NService(cfg config.Config) *N8NService {

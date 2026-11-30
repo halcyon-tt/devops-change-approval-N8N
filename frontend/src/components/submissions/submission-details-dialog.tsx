@@ -249,6 +249,35 @@ function SubmissionDetails({
               )}
             </section>
 
+            {submission.diff_summary && (
+              <section className={missingItemsSectionClass}>
+                <p className={missingItemsTitleClass}>代码 Diff 预览</p>
+                <div className="max-h-80 overflow-auto border border-border bg-muted/40 p-4 font-mono text-xs leading-5">
+                  {submission.diff_summary.split("\n").map((line, idx) => {
+                    const lineClass = line.startsWith("File: ")
+                      ? "mt-2 first:mt-0 font-semibold text-foreground"
+                      : line.startsWith("+") && !line.startsWith("+++")
+                        ? "bg-emerald-50 text-emerald-800"
+                        : line.startsWith("-") && !line.startsWith("---")
+                          ? "bg-red-50 text-red-700"
+                          : "text-muted-foreground";
+                    return (
+                      <div key={idx} className={`whitespace-pre ${lineClass}`}>
+                        {line || " "}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {submission.review_comment && (
+              <TextBlock
+                title="负责人审批 / 打回意见"
+                value={submission.review_comment}
+              />
+            )}
+
             <section className={footerClass}>
               <Button
                 className={closeButtonClass}

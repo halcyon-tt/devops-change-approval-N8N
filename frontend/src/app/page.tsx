@@ -7,26 +7,26 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 
 const workflowSteps = [
-  "填写并提交项目资料",
-  "获取 AI 入驻评估",
-  "等待团队审核结果",
+  "推送分支或发起 PR，自动捕获提交记录",
+  "AI 自动读取代码 Diff，判断合规性与风险等级",
+  "低风险自动放行，高风险转交负责人审批",
 ];
 
 const benefits = [
   {
-    title: "结构化管理需求",
+    title: "推代码即触发",
     description:
-      "在统一流程中收集服务类型、项目目标、期望周期、素材准备情况与补充说明。",
+      "绑定 GitHub 仓库后，每次 git push 或提 PR 都会自动生成记录，无需手动填表。",
   },
   {
-    title: "AI 辅助快速审核",
+    title: "AI 读懂真实改动",
     description:
-      "提交后自动生成资料完整度、缺失项、需求摘要和下一步建议，减少人工沟通成本。",
+      "自动拉取本次修改的文件清单与代码 Diff，快速识别数据库变更、密钥泄露或说明缺失。",
   },
   {
-    title: "审核状态清晰可追踪",
+    title: "分级自动放行",
     description:
-      "客户可随时查看申请状态，团队集中完成审批，无需额外的线下确认流程。",
+      "文档、文案等低风险提交自动通过；涉及核心逻辑或高风险改动时，才需要负责人人工审批。",
   },
 ];
 
@@ -90,29 +90,29 @@ export default async function Home() {
         <section className={heroSectionClass}>
           <div className={heroContentClass}>
             <p className={eyebrowClass}>
-              面向自动化服务团队的客户入驻平台
+              AUTO-PR · 代码变更自动审查与审批
             </p>
             <h1 className={headingClass}>
-              让每个客户项目，从清晰完整的入驻资料开始。
+              每次 git push，自动帮你把关代码风险。
             </h1>
             <p className={descriptionClass}>
-              在线提交项目需求，由 AI 自动评估资料完整度，再交由团队完成审核。
+              推送分支或提交 PR 后，自动拉取代码改动并由 AI 评估风险：低风险直接自动放行，高风险交由负责人审批。
             </p>
           </div>
 
           <div className={actionsClass}>
             {user ? (
               <Link href={workspaceHref} className={primaryButtonClass}>
-                进入工作台
+                进入我的工作台
               </Link>
             ) : (
               <a href={loginHref} className={primaryButtonClass}>
-                开始入驻
+                使用 GitHub 登录
               </a>
             )}
 
             <Link className={secondaryButtonClass} href={viewProcessHref}>
-              查看流程
+              查看提交记录
             </Link>
           </div>
 
@@ -136,7 +136,7 @@ export default async function Home() {
 
         <Card>
           <CardHeader>
-            <CardTitle>入驻流程</CardTitle>
+            <CardTitle>工作流程</CardTitle>
           </CardHeader>
           <CardContent className={workflowContentClass}>
             {workflowSteps.map((step, index) => (

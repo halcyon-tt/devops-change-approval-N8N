@@ -73,6 +73,8 @@ func (r *SubmissionReposirory) Create(ctx context.Context, input CreateSubmissio
 		pr_url,
 		changed_files,
 		risk_level,
+		review_comment,
+		diff_summary,
 		created_at,
 		updated_at
 		`,
@@ -166,6 +168,8 @@ func (r *SubmissionReposirory) UpdateAdminStatus(ctx context.Context, submission
 			pr_url,
 			changed_files,
 			risk_level,
+			review_comment,
+			diff_summary,
 			created_at,
 			updated_at
 		`,
@@ -217,6 +221,8 @@ func scanSubmissionFields(submission *models.Submission) []any {
 		&submission.PRURL,
 		&submission.ChangedFiles,
 		&submission.RiskLevel,
+		&submission.ReviewComment,
+		&submission.DiffSummary,
 		&submission.CreatedAt,
 		&submission.UpdatedAt,
 	}
@@ -246,6 +252,8 @@ func selectSubmissionSQL() string {
 			pr_url,
 			changed_files,
 			risk_level,
+			review_comment,
+			diff_summary,
 			created_at,
 			updated_at
 		FROM submissions
@@ -275,6 +283,7 @@ func (r *SubmissionReposirory) UpdateAdminStatusWithOutbox(ctx context.Context,
 	submissionID string,
 	actorID string,
 	targetStatus string,
+	reviewComment string,
 ) (*models.Submission, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -297,26 +306,30 @@ func (r *SubmissionReposirory) UpdateAdminStatusWithOutbox(ctx context.Context,
 		return nil, ErrInvalidStatusTransition
 	}
 
+	trimmedComment := strings.TrimSpace(reviewComment)
 	var submission models.Submission
 	err = tx.QueryRow(ctx, `
 		UPDATE submissions
-		SET admin_status = $2, updated_at = NOW()
+		SET admin_status = $2,
+		    review_comment = CASE WHEN $3 <> '' THEN $3 ELSE review_comment END,
+		    updated_at = NOW()
 		WHERE id = $1
 		RETURNING
 		id, user_id, client_name, client_email, service_package,
 					project_goal, desired_timeline, assets_provided, readiness_status,
 					missing_items, ai_summary, recommended_next_action, admin_status,
 					source, repo_name, branch_name, commit_sha, pr_number, pr_url,
-					changed_files, risk_level, created_at, updated_at
+					changed_files, risk_level, review_comment, diff_summary, created_at, updated_at
 		`,
 		strings.TrimSpace(submissionID),
 		targetStatus,
+		trimmedComment,
 	).Scan(scanSubmissionFields(&submission)...)
 	if err != nil {
 		return nil, fmt.Errorf("update status: %w", err)
 	}
 
-	if targetStatus == models.AdminStatusApproved {
+	if targetStatus == models.AdminStatusApproved || targetStatus == models.AdminStatusRejected {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO n8n_jobs (submission_id, job_type)
 						VALUES ($1, 'post_approval_notify')
@@ -327,8 +340,8 @@ func (r *SubmissionReposirory) UpdateAdminStatusWithOutbox(ctx context.Context,
 
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO audit_logs (submission_id, actor_id, action, detail)
-				VALUES ($1, $2, $3, jsonb_build_object('from', $4::text, 'to', $5::text))
-		`, submission.ID, actorID, "admin_"+targetStatus, currentStatus, targetStatus); err != nil {
+				VALUES ($1, $2, $3, jsonb_build_object('from', $4::text, 'to', $5::text, 'comment', $6::text))
+		`, submission.ID, actorID, "admin_"+targetStatus, currentStatus, targetStatus, trimmedComment); err != nil {
 		return nil, fmt.Errorf("insert audit log: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

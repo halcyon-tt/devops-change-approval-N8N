@@ -2,18 +2,23 @@ import SiteNavbar from "@/components/shared/site-navbar";
 import AdminSubmissionsClient from "@/components/submissions/admin-submissions-client";
 import { requireUser } from "@/lib/api/auth";
 import { serverApifetch } from "@/lib/api/server";
-import { SubmissionsResponse } from "@/types/submissions";
+import { PoliciesResponse, SubmissionsResponse } from "@/types/submissions";
 
 async function AdminPage() {
   const user = await requireUser(["admin"]);
 
-  const response =
-    await serverApifetch<SubmissionsResponse>("/admin/submissions");
+  const [submissionsRes, policiesRes] = await Promise.all([
+    serverApifetch<SubmissionsResponse>("/admin/submissions"),
+    serverApifetch<PoliciesResponse>("/admin/policies"),
+  ]);
 
   return (
     <>
       <SiteNavbar user={user} />
-      <AdminSubmissionsClient initialSubmissions={response?.submissions} />
+      <AdminSubmissionsClient
+        initialSubmissions={submissionsRes?.submissions ?? []}
+        initialPolicies={policiesRes?.policies ?? []}
+      />
     </>
   );
 }

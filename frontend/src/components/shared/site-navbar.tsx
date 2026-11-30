@@ -38,7 +38,7 @@ const loginButtonClass = cn(
 );
 
 export default function SiteNavbar({ user }: { user: User | null }) {
-  const workspaceHref = user?.role === "admin" ? "/admin" : "submissions";
+  const workspaceHref = user?.role === "admin" ? "/admin" : "/submissions";
 
   return (
     <header className={headerClass}>
@@ -48,7 +48,7 @@ export default function SiteNavbar({ user }: { user: User | null }) {
             <Workflow className="h-5 w-5" aria-hidden="true" />
           </span>
           <div className={brandTextWrapperClass}>
-            <span className={brandTitleClass}>N8N 客户入驻中心</span>
+            <span className={brandTitleClass}>Auto-PR</span>
           </div>
         </Link>
         {user ? (

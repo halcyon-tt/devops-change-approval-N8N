@@ -24,8 +24,39 @@ export type Submission = {
   pr_url: string;
   changed_files: string[];
   risk_level: RiskLevel;
+  review_comment: string;
+  diff_summary: string;
   created_at: string;
   updated_at: string;
+};
+
+export type RepoPolicy = {
+  id: string;
+  repo_name: string;
+  auto_approve_low_risk: boolean;
+  auto_merge_low_risk: boolean;
+  require_tests: boolean;
+  sensitive_paths: string[];
+  custom_rules: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PoliciesResponse = {
+  policies: RepoPolicy[];
+};
+
+export type UpsertPolicyInput = {
+  repo_name: string;
+  auto_approve_low_risk: boolean;
+  auto_merge_low_risk: boolean;
+  require_tests: boolean;
+  sensitive_paths: string[];
+  custom_rules: string;
+};
+
+export type UpsertPolicyResponse = {
+  policy: RepoPolicy;
 };
 
 export type CreateSubmissionInput = {
