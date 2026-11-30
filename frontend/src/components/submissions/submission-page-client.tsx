@@ -46,9 +46,9 @@ function SubmissionPageClient({
     <main className={mainClass}>
       <section className={headerSectionClass}>
         <div className={headerTextWrapperClass}>
-          <h1 className={pageTitleClass}>我的入驻申请</h1>
+          <h1 className={pageTitleClass}>我的变更与合规评估</h1>
           <p className={pageDescriptionClass}>
-            在线提交项目资料，查看 AI 评估结果，并跟踪团队的审核进度。
+            自动捕获 GitHub 分支提交与 PR，实时查看 AI 风险评估与审批进度。
           </p>
         </div>
         <CreateSubmissionClient onCreated={handleCreated} />
@@ -67,9 +67,9 @@ function SubmissionPageClient({
       ) : (
         <Card className={emptyCardClass}>
           <CardContent className={emptyCardContentClass}>
-            <p className={emptyTitleClass}>暂无入驻申请</p>
+            <p className={emptyTitleClass}>暂无变更记录</p>
             <p className={emptyDescriptionClass}>
-              点击“新建入驻申请”开始填写项目资料。
+              向 GitHub 仓库推送分支或提交 PR，或点击右侧手动发起变更评估。
             </p>
           </CardContent>
         </Card>

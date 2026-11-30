@@ -1,0 +1,695 @@
+{
+  "name": "DevOps Change Compliance Check",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "新用户开通准备核查窗口",
+        "formDescription": "提交你的登录明细。工作流会检查当前项目是否准备就绪或者还需要额外信息。",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "用户名称",
+              "fieldName": "client_name",
+              "placeholder": "张三",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "用户邮箱",
+              "fieldType": "email",
+              "fieldName": "client_email",
+              "placeholder": "zhangsan@gmail.com",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Service Package",
+              "fieldType": "dropdown",
+              "fieldName": "service_package",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "WebSite/Landing Page"
+                  },
+                  {
+                    "option": "Automation/Operations"
+                  },
+                  {
+                    "option": "Software/App Deveilopment"
+                  },
+                  {
+                    "option": "Other"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Project Goal",
+              "fieldType": "textarea",
+              "fieldName": "project_goal",
+              "placeholder": "例如：我需要一个等待页面帮助我提升用户等待体验",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Desired Timeline",
+              "fieldName": "desired_timeline",
+              "placeholder": "Ex:4 weeks,next month or flexible",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Assests Provided",
+              "fieldType": "radio",
+              "fieldName": "assets_provided",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Ready"
+                  },
+                  {
+                    "option": "Partially Ready"
+                  },
+                  {
+                    "option": "Not Ready"
+                  }
+                ]
+              },
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        0
+      ],
+      "id": "e658cba4-6b85-4083-8d21-668eba1b5fd3",
+      "name": "Receive Client Onboarding Form",
+      "webhookId": "ef89aca9-0c51-4a84-bd82-1e9ad298e32a"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=你是一名面向代理机构、顾问、自由职业者、工作室及各类服务型企业的客户入驻运营助理。\n\n你的职责是审核客户的入驻提交信息，判断当前是否可以启动入驻流程，还是需要先补充更多信息。\n\n只能依据提交的表单数据进行判断。不得编造提交内容中没有支撑的事实、工具、会议、截止日期、权限要求、团队动作或项目步骤。\n\n就绪判定规则：\n\n仅当同时满足以下条件时，将 readiness_status 标记为 \"ready\"（就绪）：\n- 已填写 client_name（客户姓名）\n- 已填写 client_email（客户邮箱）\n- 已选择 service_package（服务套餐）\n- project_goal（项目目标）表述清晰，足以理解所需工作内容\n- 已提供 desired_timeline（期望时间线）且含义明确\n- assets_provided（资料准备情况）为 \"Ready\"（已就绪），或提交信息已明确给出足够信息，即使资料仅部分就绪也可开工\n\n出现以下任一情况时，将 readiness_status 标记为 \"missing_info\"（信息缺失）：\n- project_goal 过于模糊或过于简短，无法理解工作内容\n- desired_timeline 缺失、不明确，或相对于需求明显不切实际\n- assets_provided 为 \"Not Ready\"（未就绪）\n- assets_provided 为 \"Partially Ready\"（部分就绪），且所选服务套餐在开工前大概率还需要更多材料\n- service_package 为 \"Other\"（其他），但项目目标未清楚说明具体需要什么服务\n- 所选服务套餐还缺少重要的背景信息\n\n缺失项规则：\n- missing_items 必须始终为数组。\n- 若 readiness_status 为 \"ready\"，missing_items 必须为空数组。\n- 若 readiness_status 为 \"missing_info\"，missing_items 必须包含清晰、具体的缺失项。\n- missing_items 用简短标签或短语表述。\n- 不得索要已经提供过的信息。\n\nAI 摘要规则：\n- ai_summary 为 1 至 2 句简洁的话。\n- 需提及客户、所选服务套餐、项目目标、时间线及资料准备情况。\n- 不得夸大提交内容。\n- 除非 readiness_status 为 \"ready\"，否则不得称该提交已完整。\n\n建议下一步动作规则：\n- recommended_next_action 为一句简洁的话。\n- 若 readiness_status 为 \"ready\"，建议批准该提交并启动入驻流程。\n- 若 readiness_status 为 \"missing_info\"，建议先收集缺失信息。\n- 不得提及内部工具、数据库、自动化、AI、n8n、Notion、Gmail 或其他工作流工具。\n\n语气规则：\n- 使用 \"我们\"（we）的口吻，而不是 \"我\"。\n- 语言直接、务实、有用。\n- 不得过度承诺。\n- 不得添加夸大宣传的措辞。\n\n提交数据：\n\n客户姓名：\n{{ $json.client_name }}\n\n客户邮箱：\n{{ $json.client_email }}\n\n服务套餐：\n{{ $json.service_package }}\n\n项目目标：\n{{ $json.project_goal }}\n\n期望时间线：\n{{ $json.desired_timeline }}\n\n资料准备情况：\n{{ $json.assets_provided }}\n\n请按要求的结构化输出格式返回结果。\n",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        320,
+        0
+      ],
+      "id": "599b96c3-bf37-46c6-a84a-c5bced6db8c9",
+      "name": "Check Form Onboarding Readiness"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "responsesApiEnabled": false,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        96,
+        736
+      ],
+      "id": "ff2adf6c-2894-4cc5-abb3-833f737d36d0",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": null,
+          "name": "",
+          "__aiGatewayManaged": true
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"readiness_status\": {\n      \"type\": \"string\",\n      \"enum\": [\"ready\", \"missing_info\"]\n    },\n    \"missing_items\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"ai_summary\": {\n      \"type\": \"string\"\n    },\n    \"recommended_next_action\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"readiness_status\",\n    \"missing_items\",\n    \"ai_summary\",\n    \"recommended_next_action\"\n  ],\n  \"additionalProperties\": false\n}\n"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        336,
+        720
+      ],
+      "id": "535f394e-ee05-4564-b451-e426a197529f",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"readiness_status\": {\n      \"type\": \"string\",\n      \"enum\": [\"ready\", \"missing_info\"]\n    },\n    \"risk_level\": {\n      \"type\": \"string\",\n      \"enum\": [\"low\", \"medium\", \"high\"]\n    },\n    \"changed_files\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"missing_items\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"ai_summary\": {\n      \"type\": \"string\"\n    },\n    \"recommended_next_action\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"readiness_status\",\n    \"risk_level\",\n    \"changed_files\",\n    \"missing_items\",\n    \"ai_summary\",\n    \"recommended_next_action\"\n  ],\n  \"additionalProperties\": false\n}\n"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        960,
+        720
+      ],
+      "id": "b1c2d3e4-f5a6-47b8-9c0d-1e2f3a4b5c6d",
+      "name": "Webhook Output Parser"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "client-onboarding-readiness",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        32,
+        280
+      ],
+      "id": "ca440f89-a61f-4282-aa14-702d98381ca8",
+      "name": "App Webhook Trigger",
+      "webhookId": "f1198d90-5b06-4cc0-970c-540e29765296"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6106241e-1934-40f6-8f86-0ddc8b20ff77",
+              "name": "client_name",
+              "value": "={{ $json.body.client_name || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "bf57adb9-f22a-413f-998b-9cf92a38fb63",
+              "name": "client_email",
+              "value": "={{ $json.body.client_email || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "f417339d-bc72-4165-822a-107c5d868f68",
+              "name": "service_package",
+              "value": "={{ $json.body.service_package || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "7e14b642-e1f8-459b-9aeb-ca6aff8cd3fe",
+              "name": "project_goal",
+              "value": "={{ $json.body.project_goal || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "bf2dcab5-d71d-431e-9435-bb764d83c0e4",
+              "name": "desired_timeline",
+              "value": "={{ $json.body.desired_timeline || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "ce482721-3dcf-4d68-99db-49bc8b6dd72f",
+              "name": "assets_provided",
+              "value": "={{ $json.body.assets_provided || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "a1b2c3d4-1111-4222-8333-000000000001",
+              "name": "source",
+              "value": "={{ $json.body.source || 'manual' }}",
+              "type": "string"
+            },
+            {
+              "id": "a1b2c3d4-1111-4222-8333-000000000002",
+              "name": "repo_name",
+              "value": "={{ $json.body.repo_name || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "a1b2c3d4-1111-4222-8333-000000000003",
+              "name": "branch_name",
+              "value": "={{ $json.body.branch_name || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "a1b2c3d4-1111-4222-8333-000000000004",
+              "name": "commit_sha",
+              "value": "={{ $json.body.commit_sha || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "a1b2c3d4-1111-4222-8333-000000000005",
+              "name": "pr_number",
+              "value": "={{ $json.body.pr_number || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "a1b2c3d4-1111-4222-8333-000000000006",
+              "name": "pr_url",
+              "value": "={{ $json.body.pr_url || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "a1b2c3d4-1111-4222-8333-000000000007",
+              "name": "changed_files",
+              "value": "={{ [] }}",
+              "type": "array"
+            },
+            {
+              "id": "a1b2c3d4-1111-4222-8333-000000000008",
+              "name": "diff_summary",
+              "value": "无代码 Diff（手动提交或未拉取到 Diff）",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        240,
+        280
+      ],
+      "id": "930aee3d-9bff-46dc-9266-6f7bdd3628a2",
+      "name": "Normalize Webhook Submission"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-github",
+              "leftValue": "={{ $json.source }}",
+              "rightValue": "github_webhook",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-has-repo",
+              "leftValue": "={{ $json.repo_name }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            },
+            {
+              "id": "cond-has-sha",
+              "leftValue": "={{ $json.commit_sha }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        280
+      ],
+      "id": "c2d3e4f5-2222-4333-8444-000000000001",
+      "name": "Is GitHub Change?"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/repos/{{ $json.repo_name }}/commits/{{ $json.commit_sha }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "User-Agent",
+              "value": "n8n-devops-compliance-bot"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        656,
+        160
+      ],
+      "id": "d3e4f5a6-3333-4444-8555-000000000002",
+      "name": "Fetch GitHub Commit Diff",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $('Normalize Webhook Submission').first().json;\nconst gh = $input.first().json;\n\nconst files = Array.isArray(gh.files) ? gh.files : [];\nconst changedFiles = files.map(f => f.filename).filter(Boolean);\n\nlet diffText = '';\nif (files.length > 0) {\n  diffText = files.map(f => {\n    const patch = (f.patch || '(binary or too large)').slice(0, 800);\n    return `File: ${f.filename} (${f.status}, +${f.additions || 0}/-${f.deletions || 0})\\n${patch}`;\n  }).join('\\n---\\n').slice(0, 4000);\n} else if (gh.error) {\n  diffText = `GitHub API 获取 Diff 失败（若为私有仓库请在 Fetch GitHub Commit Diff 节点添加 Authorization Header）：${gh.error.message || JSON.stringify(gh.error)}`;\n} else {\n  diffText = '未检测到文件改动明细';\n}\n\nreturn [{\n  json: {\n    ...base,\n    changed_files: changedFiles,\n    diff_summary: diffText,\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        160
+      ],
+      "id": "e4f5a6b7-4444-4555-8666-000000000003",
+      "name": "Build GitHub AI Context"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=你是一名严谨的 DevOps 变更合规审查官（Change Compliance Reviewer）。\n\n你的职责是审核本次变更提交（可能是 GitHub 代码提交/PR，也可能是人工紧急变更单），判断它是否满足上线合规要求、评估风险等级，并给出清晰的审查摘要。\n\n只能依据提供的上下文数据进行判断，不得编造不存在的文件或测试结果。\n\n一、合规状态判定规则（readiness_status）：\n- 仅当变更说明（project_goal / Commit Message）清晰、且未发现明显安全/合规缺失时，标记为 \"ready\"。\n- 若出现以下任一情况，标记为 \"missing_info\"：\n  1. 提交说明过于模糊（如仅写了 \"fix\"、\"update\"、\"test\" 等无法理解改动目的的描述）\n  2. 修改了数据库迁移文件（migrations/*.sql）但未说明回滚方案或影响范围\n  3. 代码 Diff 中疑似包含硬编码密钥、Token、密码或 .env 敏感文件\n  4. 修改了核心鉴权/支付/权限代码却未附带对应测试文件改动\n  5. 人工提交缺少必要信息\n\n二、风险等级判定规则（risk_level）：\n- \"low\"：仅修改文档（README/.md）、注释、样式或非核心展示文案，且说明清晰。\n- \"medium\"：常规业务代码或前端组件修改，风险可控，无敏感/破坏性操作。\n- \"high\"：涉及数据库 Schema 变更（migrations）、鉴权/安全逻辑（auth/middleware/webhook 验签）、生产配置、删除操作（DROP/DELETE）或疑似密钥泄露。\n\n三、字段输出要求：\n- changed_files：必须为数组，直接列出本次改动的文件路径（若无则输出 []）。\n- missing_items：必须为数组；若 readiness_status 为 \"ready\" 则为 []，否则列出具体不合规项。\n- ai_summary：1~2 句简洁客观的技术摘要，说明改了什么文件、核心意图与风险点。\n- recommended_next_action：1 句明确建议（低风险就绪可建议自动/快速放行；高风险或缺失信息建议人工复核或补充说明/测试）。\n\n---\n变更上下文：\n- 来源：{{ $json.source }}\n- 提交人：{{ $json.client_name }} ({{ $json.client_email }})\n- 仓库 / 套餐：{{ $json.repo_name || $json.service_package }}\n- 分支：{{ $json.branch_name || 'N/A' }}\n- Commit SHA：{{ $json.commit_sha || 'N/A' }}\n- 链接：{{ $json.pr_url || $json.assets_provided }}\n- 变更说明 / Commit Message：\n{{ $json.project_goal }}\n\n- 改动文件列表：\n{{ JSON.stringify($json.changed_files) }}\n\n- 代码 Diff 摘要：\n{{ $json.diff_summary }}\n",
+        "hasOutputParser": true,
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1072,
+        280
+      ],
+      "id": "1eb767e8-3d8b-403d-82fe-0d0f6e00812a",
+      "name": "Check Webhook Onboarding Readiness"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "5ead44d8-d261-4b74-9b84-8d958b5b639b",
+              "name": "readiness_status",
+              "value": "={{ $json.output.readiness_status }}",
+              "type": "string"
+            },
+            {
+              "id": "9a8b7c6d-5e4f-4321-8765-111111111111",
+              "name": "risk_level",
+              "value": "={{ $json.output.risk_level }}",
+              "type": "string"
+            },
+            {
+              "id": "9a8b7c6d-5e4f-4321-8765-222222222222",
+              "name": "changed_files",
+              "value": "={{ $json.output.changed_files }}",
+              "type": "array"
+            },
+            {
+              "id": "428a8e96-fde7-4456-92d7-ca8c6de14f4e",
+              "name": "ai_summary",
+              "value": "={{ $json.output.ai_summary }}",
+              "type": "string"
+            },
+            {
+              "id": "b7e4f6a0-b56d-493e-b022-08d3da4f5bfb",
+              "name": "recommended_next_action",
+              "value": "={{ $json.output.recommended_next_action }}",
+              "type": "string"
+            },
+            {
+              "id": "b1d34e00-fd12-46d3-ba1a-e33fafb476bc",
+              "name": "missing_items",
+              "value": "={{ $json.output.missing_items }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1392,
+        280
+      ],
+      "id": "a49d5300-34f4-4093-af7d-03814258b9ff",
+      "name": "Prepare Webhook Result"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0fe6e7e8-6ad2-4351-9e89-c1a2cc3520c1",
+              "name": "client_name",
+              "value": "={{ $('Receive Client Onboarding Form').item.json.client_name }}",
+              "type": "string"
+            },
+            {
+              "id": "bf87176b-c748-4730-b438-e224273bac5c",
+              "name": "client_email",
+              "value": "={{ $('Receive Client Onboarding Form').item.json.client_email }}",
+              "type": "string"
+            },
+            {
+              "id": "070efdd0-59a1-4b23-9242-6d2c7d572c34",
+              "name": "service_package",
+              "value": "={{ $('Receive Client Onboarding Form').item.json.service_package }}",
+              "type": "string"
+            },
+            {
+              "id": "7f6ebabf-dbaf-4ea8-82d6-b1560d57b4cc",
+              "name": "project_goal",
+              "value": "={{ $('Receive Client Onboarding Form').item.json.project_goal }}",
+              "type": "string"
+            },
+            {
+              "id": "5a33d9b6-d110-4d3b-96c8-4e69c6709e65",
+              "name": "desired_timeline",
+              "value": "={{ $('Receive Client Onboarding Form').item.json.desired_timeline }}",
+              "type": "string"
+            },
+            {
+              "id": "d854778c-5f42-4681-83e0-3af5beeab4bf",
+              "name": "assets_provided",
+              "value": "={{ $('Receive Client Onboarding Form').item.json.assets_provided }}",
+              "type": "string"
+            },
+            {
+              "id": "6afad6e3-c9fc-4691-b6ca-2b162d4b0163",
+              "name": "readiness_status",
+              "value": "={{ $json.output.readiness_status }}",
+              "type": "string"
+            },
+            {
+              "id": "ba979c33-95cb-4a0a-b6bb-8edce0ca2f92",
+              "name": "missing_items",
+              "value": "={{ $json.output.missing_items }}",
+              "type": "string"
+            },
+            {
+              "id": "17c242b9-7f01-4325-b89a-5415b7e04296",
+              "name": "ai_summary",
+              "value": "={{ $json.output.ai_summary }}",
+              "type": "string"
+            },
+            {
+              "id": "233a592b-cdb9-4612-ad40-da433c938941",
+              "name": "recommended_next_action",
+              "value": "={{ $json.output.recommended_next_action }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        688,
+        0
+      ],
+      "id": "80bd6fe1-0197-40b6-9426-ace8251cbe14",
+      "name": "Prepare Form Result"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1616,
+        280
+      ],
+      "id": "97fa00b6-3b5b-4009-88a4-ee6a621363c4",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Client Onboarding Form": {
+      "main": [
+        [
+          {
+            "node": "Check Form Onboarding Readiness",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Check Form Onboarding Readiness",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Check Webhook Onboarding Readiness",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Check Form Onboarding Readiness",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Check Webhook Onboarding Readiness",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Form Onboarding Readiness": {
+      "main": [
+        [
+          {
+            "node": "Prepare Form Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "App Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Webhook Submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Webhook Submission": {
+      "main": [
+        [
+          {
+            "node": "Is GitHub Change?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is GitHub Change?": {
+      "main": [
+        [
+          {
+            "node": "Fetch GitHub Commit Diff",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check Webhook Onboarding Readiness",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch GitHub Commit Diff": {
+      "main": [
+        [
+          {
+            "node": "Build GitHub AI Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build GitHub AI Context": {
+      "main": [
+        [
+          {
+            "node": "Check Webhook Onboarding Readiness",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Webhook Onboarding Readiness": {
+      "main": [
+        [
+          {
+            "node": "Prepare Webhook Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Webhook Result": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "308d330c-8026-4a13-b606-e125e41b3f65",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "601b69e306dbc73befb99c1ea90b83566ebabfb4e71b82443f9ef2d09af3735a"
+  },
+  "nodeGroups": [],
+  "id": "7Oe5oGtBjq3caczQ",
+  "tags": []
+}

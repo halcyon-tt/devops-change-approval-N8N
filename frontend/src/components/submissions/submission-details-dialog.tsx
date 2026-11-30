@@ -4,6 +4,7 @@ import { Submission } from "@/types/submissions";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { ReadinessBadge } from "../shared/readiness-badge";
 import AdminStatusBadge from "../shared/admin-status-badge";
+import { RiskLevelBadge } from "../shared/risk-level-badge";
 import { formatDate } from "@/lib/utils";
 import { Button } from "../ui/button";
 import {
@@ -61,6 +62,12 @@ const missingItemsWrapperClass = "flex flex-wrap gap-2";
 const missingItemClass =
   "border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm text-amber-800";
 
+const changedFileClass =
+  "border border-border bg-muted/40 px-3 py-1.5 font-mono text-xs text-foreground";
+
+const linkValueClass =
+  "break-all font-mono text-xs text-foreground underline underline-offset-4 hover:text-muted-foreground";
+
 const emptyMissingItemsClass =
   "border border-border bg-muted/40 p-4 text-sm text-muted-foreground";
 
@@ -96,6 +103,23 @@ function SubmissionDetails({
 }) {
   if (!submission) return null;
 
+  const isGitHub = submission.source === "github_webhook";
+  const shortSha = submission.commit_sha
+    ? submission.commit_sha.slice(0, 7)
+    : "-";
+  const changedFiles = submission.changed_files ?? [];
+  const missingItems = submission.missing_items ?? [];
+  const aiSummary =
+    submission.ai_summary ||
+    (submission.readiness_status === "analyzing"
+      ? "AI 正在拉取代码 Diff 并进行合规评估，请稍后刷新查看..."
+      : "暂无 AI 摘要");
+  const nextAction =
+    submission.recommended_next_action ||
+    (submission.readiness_status === "analyzing"
+      ? "等待自动评估完成"
+      : "暂无建议动作");
+
   return (
     <div className={overlayClass}>
       <div className={dialogWrapperClass}>
@@ -104,58 +128,124 @@ function SubmissionDetails({
             <div className={headerContentClass}>
               <div className={clientInfoClass}>
                 <CardTitle className={clientNameClass}>
-                  {submission?.client_name}
+                  {isGitHub && submission.repo_name
+                    ? submission.repo_name
+                    : submission.client_name}
                 </CardTitle>
-                <p className={clientEmailClass}>{submission.client_email}</p>
+                <p className={clientEmailClass}>
+                  {isGitHub
+                    ? `提交人：@${submission.client_name} · 分支：${submission.branch_name || "-"}`
+                    : submission.client_email}
+                </p>
               </div>
               <div className={badgeWrapperClass}>
                 <ReadinessBadge status={submission.readiness_status} />
+                <RiskLevelBadge level={submission.risk_level} />
                 <AdminStatusBadge status={submission.admin_status} />
               </div>
             </div>
           </CardHeader>
 
           <CardContent className={cardContentClass}>
-            <section className={detailsGridClass}>
-              <DetailRow label="客户邮箱" value={submission.client_email} />
-              <DetailRow
-                label="服务类型"
-                value={formatServicePackage(submission.service_package)}
-              />
-              <DetailRow label="期望周期" value={submission.desired_timeline} />
-              <DetailRow
-                label="素材状态"
-                value={formatAssetStatus(submission.assets_provided)}
-              />
-              <DetailRow
-                label="提交时间"
-                value={formatDate(submission.created_at)}
-              />
-              <DetailRow
-                label="更新时间"
-                value={formatDate(submission.updated_at)}
-              />
-            </section>
-            <TextBlock title="项目目标" value={submission.project_goal} />
+            {isGitHub ? (
+              <section className={detailsGridClass}>
+                <DetailRow label="仓库" value={submission.repo_name || "-"} />
+                <DetailRow
+                  label="分支"
+                  value={submission.branch_name || "-"}
+                />
+                <DetailRow label="Commit SHA" value={shortSha} />
+                <div className={detailRowClass}>
+                  <span className={detailLabelClass}>GitHub 链接</span>
+                  {submission.pr_url ? (
+                    <a
+                      href={submission.pr_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={linkValueClass}
+                    >
+                      {submission.pr_number > 0
+                        ? `PR #${submission.pr_number}`
+                        : `Commit ${shortSha}`}
+                    </a>
+                  ) : (
+                    <span className={detailValueClass}>-</span>
+                  )}
+                </div>
+                <DetailRow
+                  label="提交时间"
+                  value={formatDate(submission.created_at)}
+                />
+                <DetailRow
+                  label="更新时间"
+                  value={formatDate(submission.updated_at)}
+                />
+              </section>
+            ) : (
+              <section className={detailsGridClass}>
+                <DetailRow label="提交人邮箱" value={submission.client_email} />
+                <DetailRow
+                  label="变更类型"
+                  value={formatServicePackage(submission.service_package)}
+                />
+                <DetailRow
+                  label="期望周期"
+                  value={submission.desired_timeline}
+                />
+                <DetailRow
+                  label="资料状态"
+                  value={formatAssetStatus(submission.assets_provided)}
+                />
+                <DetailRow
+                  label="提交时间"
+                  value={formatDate(submission.created_at)}
+                />
+                <DetailRow
+                  label="更新时间"
+                  value={formatDate(submission.updated_at)}
+                />
+              </section>
+            )}
+
+            <TextBlock
+              title={isGitHub ? "Commit / PR 变更说明" : "变更目标"}
+              value={submission.project_goal}
+            />
+
             <section className={aiSectionClass}>
-              <TextBlock title="AI 摘要" value={submission.ai_summary} />
-              <TextBlock
-                title="建议下一步"
-                value={submission.recommended_next_action}
-              />
+              <TextBlock title="AI 合规摘要" value={aiSummary} />
+              <TextBlock title="建议下一步" value={nextAction} />
             </section>
+
+            {isGitHub && (
+              <section className={missingItemsSectionClass}>
+                <p className={missingItemsTitleClass}>改动文件列表</p>
+                {changedFiles.length ? (
+                  <div className={missingItemsWrapperClass}>
+                    {changedFiles.map((filePath) => (
+                      <span className={changedFileClass} key={filePath}>
+                        {filePath}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className={emptyMissingItemsClass}>暂无改动文件记录</p>
+                )}
+              </section>
+            )}
+
             <section className={missingItemsSectionClass}>
-              <p className={missingItemsTitleClass}>待补充资料</p>
-              {submission.missing_items.length ? (
+              <p className={missingItemsTitleClass}>待补充 / 不合规项</p>
+              {missingItems.length ? (
                 <div className={missingItemsWrapperClass}>
-                  {submission.missing_items.map((missingItem) => (
+                  {missingItems.map((missingItem) => (
                     <span className={missingItemClass} key={missingItem}>
                       {missingItem}
                     </span>
                   ))}
                 </div>
               ) : (
-                <p className={emptyMissingItemsClass}>未发现缺失资料</p>
+                <p className={emptyMissingItemsClass}>未发现不合规或缺失项</p>
               )}
             </section>
 
