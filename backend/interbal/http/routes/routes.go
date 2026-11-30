@@ -12,6 +12,7 @@ type RouteDependencies struct {
 	AuthMiddleware         *middleware.AuthMiddleware
 	SubmissionHandler      *handlers.SubmissionHandler
 	AdminSubmissionHandler *handlers.AdminSubmissionHandler
+	AdminPolicyHandler     *handlers.AdminPolicyHandler
 	GitHubWebhookHandler   *handlers.GitHubWebhookHandler
 }
 
@@ -31,6 +32,8 @@ func Register(app *fiber.App, deps RouteDependencies) {
 	admin.Get("/submissions", deps.AdminSubmissionHandler.ListAllSubmissions)
 	admin.Get("/me", deps.AuthHandler.GetUserInfo)
 	admin.Patch("submissions/:id/status", deps.AdminSubmissionHandler.UpdateStatus)
+	admin.Get("/policies", deps.AdminPolicyHandler.ListPolicies)
+	admin.Put("/policies", deps.AdminPolicyHandler.UpsertPolicy)
 
 	webhooks := app.Group("/webhooks")
 	webhooks.Post("/github", deps.GitHubWebhookHandler.Handle)

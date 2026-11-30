@@ -27,6 +27,7 @@ type Config struct {
 	N8NWebhookURL         string
 	GitHubWebhookSecret   string
 	N8NApprovalWebhookURL string
+	GitHubStatusToken     string
 }
 
 func Load() (Config, error) {
@@ -50,6 +51,7 @@ func Load() (Config, error) {
 		N8NWebhookURL:         getEnv("N8N_WEBHOOK_URL", ""),
 		GitHubWebhookSecret:   getEnv("GITHUB_WEBHOOK_SECRET", ""),
 		N8NApprovalWebhookURL: getEnv("N8N_APPROVAL_WEBHOOK_URL", ""),
+		GitHubStatusToken:     getEnv("GITHUB_STATUS_TOKEN", ""),
 	}
 
 	if cfg.DatabaseURL == "" {

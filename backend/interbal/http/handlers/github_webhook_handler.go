@@ -3,6 +3,7 @@ package handlers
 import (
 	"backend/interbal/config"
 	"backend/interbal/repositories"
+	"backend/interbal/services"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
@@ -20,6 +22,16 @@ type GitHubWebhookHandler struct {
 	cfg      config.Config
 	db       *pgxpool.Pool
 	userRepo *repositories.UserRepository
+	ghStatus *services.GitHubStatusService
+}
+
+func NewGitHubWebhookHandler(cfg config.Config, db *pgxpool.Pool, userRepo *repositories.UserRepository, ghStatus *services.GitHubStatusService) *GitHubWebhookHandler {
+	return &GitHubWebhookHandler{
+		cfg:      cfg,
+		db:       db,
+		userRepo: userRepo,
+		ghStatus: ghStatus,
+	}
 }
 
 type githubWebhookPayload struct {
@@ -49,13 +61,6 @@ type githubWebhookPayload struct {
 	} `json:"pull_request"`
 }
 
-func NewGitHubWebhookHandler(cfg config.Config, db *pgxpool.Pool, userRepo *repositories.UserRepository) *GitHubWebhookHandler {
-	return &GitHubWebhookHandler{
-		cfg:      cfg,
-		db:       db,
-		userRepo: userRepo,
-	}
-}
 
 func (h *GitHubWebhookHandler) Handle(c fiber.Ctx) error {
 	rawBody := c.Body()
@@ -135,6 +140,39 @@ func (h *GitHubWebhookHandler) Handle(c fiber.Ctx) error {
 		title, prURL, branch, commitSHA, prNumber, prURL, deliveryID,
 	).Scan(&submissionID)
 	if errors.Is(err, pgx.ErrNoRows) {
+		// 先 push 后开 PR 的场景：同一 commit_sha 已存在时，补全 pr_number/pr_url 并同步 Commit Status
+		if event == "pull_request" && prNumber > 0 {
+			var existingID, readinessStatus, adminStatus string
+			updErr := tx.QueryRow(ctx, `
+				UPDATE submissions
+				SET pr_number = $3, pr_url = $4, updated_at = NOW()
+				WHERE repo_name = $1 AND commit_sha = $2 AND source = 'github_webhook'
+				RETURNING id, readiness_status, admin_status
+			`, payload.Repository.FullName, commitSHA, prNumber, prURL).Scan(&existingID, &readinessStatus, &adminStatus)
+			if updErr == nil {
+				_ = tx.Commit(ctx)
+				if h.ghStatus != nil {
+					repoName := payload.Repository.FullName
+					sha := commitSHA
+					targetURL := h.cfg.FrontendURL + "/submissions"
+					state, desc := "pending", "Auto-PR Gate: 等待负责人审批"
+					if adminStatus == "approved" || adminStatus == "auto_approved" {
+						state, desc = "success", "Auto-PR Gate: 审批已通过"
+					} else if adminStatus == "rejected" || readinessStatus == "missing_info" {
+						state, desc = "failure", "Auto-PR Gate: 合规未通过或已被打回"
+					}
+					go func() {
+						statusCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						_ = h.ghStatus.SetCommitStatus(statusCtx, repoName, sha, state, desc, targetURL)
+					}()
+				}
+				return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+					"status":        "pr_linked",
+					"submission_id": existingID,
+				})
+			}
+		}
 		return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"status": "duplicate_ignored"})
 	}
 	if err != nil {
@@ -154,6 +192,18 @@ func (h *GitHubWebhookHandler) Handle(c fiber.Ctx) error {
 	if err := tx.Commit(ctx); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"message": "commit tx failed"})
 	}
+
+	if h.ghStatus != nil {
+		repoName := payload.Repository.FullName
+		sha := commitSHA
+		targetURL := h.cfg.FrontendURL + "/submissions"
+		go func() {
+			statusCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = h.ghStatus.SetCommitStatus(statusCtx, repoName, sha, "pending", "Auto-PR Gate 正在进行 AI 合规检查...", targetURL)
+		}()
+	}
+
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
 		"status":        "accepted",
 		"submission_id": submissionID,

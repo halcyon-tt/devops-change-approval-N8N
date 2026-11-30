@@ -30,18 +30,21 @@ func New(ctx context.Context, cfg config.Config, db *pgxpool.Pool) *fiber.App {
 
 	userRepo := repositories.NewUserRepository(db)
 	submissionRepo := repositories.NewSubmissionRepository(db)
+	policyRepo := repositories.NewPolicyRepository(db)
 
 	authService := services.NewAuthService(cfg)
 	n8nService := services.NewN8NService(cfg)
+	ghStatusService := services.NewGitHubStatusService(cfg)
 
 	// 初始化并启动后台 Worker
-	jobWorker := services.NewJobWorker(db, n8nService)
+	jobWorker := services.NewJobWorker(db, n8nService, policyRepo, ghStatusService, cfg.FrontendURL)
 	go jobWorker.Start(ctx)
 
 	authHandler := handlers.NewAuthHandler(cfg, authService, userRepo)
 	submissionHandler := handlers.NewSubmissionHandler(submissionRepo, n8nService)
 	adminSubmissionHandler := handlers.NewAdminSubmissionHandler(submissionRepo)
-	githubWebhookHandler := handlers.NewGitHubWebhookHandler(cfg, db, userRepo)
+	adminPolicyHandler := handlers.NewAdminPolicyHandler(policyRepo)
+	githubWebhookHandler := handlers.NewGitHubWebhookHandler(cfg, db, userRepo, ghStatusService)
 
 	authMiddleware := middleware.NewAuthMiddleWare(cfg, authService, userRepo)
 
@@ -50,6 +53,7 @@ func New(ctx context.Context, cfg config.Config, db *pgxpool.Pool) *fiber.App {
 		AuthMiddleware:         authMiddleware,
 		SubmissionHandler:      submissionHandler,
 		AdminSubmissionHandler: adminSubmissionHandler,
+		AdminPolicyHandler:     adminPolicyHandler,
 		GitHubWebhookHandler:   githubWebhookHandler,
 	})
 

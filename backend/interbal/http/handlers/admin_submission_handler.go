@@ -16,7 +16,8 @@ type AdminSubmissionHandler struct {
 	submissionRepo *repositories.SubmissionReposirory
 }
 type UpdateAdminStatusRequest struct {
-	AdminStatus string `json:"admin_status"`
+	AdminStatus   string `json:"admin_status"`
+	ReviewComment string `json:"review_comment"`
 }
 
 func NewAdminSubmissionHandler(submissionRepo *repositories.SubmissionReposirory) *AdminSubmissionHandler {
@@ -56,7 +57,7 @@ func (h *AdminSubmissionHandler) UpdateStatus(c fiber.Ctx) error {
 		})
 	}
 
-	submissions, err := h.submissionRepo.UpdateAdminStatusWithOutbox(context.Background(), c.Params("id"), currentUser.ID, adminStatus)
+	submissions, err := h.submissionRepo.UpdateAdminStatusWithOutbox(context.Background(), c.Params("id"), currentUser.ID, adminStatus, body.ReviewComment)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
