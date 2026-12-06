@@ -1,8 +1,8 @@
 package main
 
 import (
-	"backend/interbal/config"
-	"backend/interbal/database"
+	"backend/internal/config"
+	"backend/internal/database"
 	"context"
 	"log"
 )

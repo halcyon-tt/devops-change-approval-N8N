@@ -38,6 +38,8 @@ export type RepoPolicy = {
   require_tests: boolean;
   sensitive_paths: string[];
   custom_rules: string;
+  freeze_friday_evening: boolean;
+  freeze_until?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -53,6 +55,7 @@ export type UpsertPolicyInput = {
   require_tests: boolean;
   sensitive_paths: string[];
   custom_rules: string;
+  freeze_friday_evening: boolean;
 };
 
 export type UpsertPolicyResponse = {
