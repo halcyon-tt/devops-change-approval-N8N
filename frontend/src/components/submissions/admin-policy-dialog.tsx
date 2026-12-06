@@ -61,6 +61,7 @@ function AdminPolicyDialog({
     require_tests: true,
     sensitive_paths: ["migrations/", "auth/", "middleware/"],
     custom_rules: "",
+    freeze_friday_evening: false,
     created_at: "",
     updated_at: "",
   };
@@ -77,6 +78,9 @@ function AdminPolicyDialog({
     (defaultPolicy.sensitive_paths ?? []).join(", "),
   );
   const [customRules, setCustomRules] = useState(defaultPolicy.custom_rules);
+  const [freezeFridayEvening, setFreezeFridayEvening] = useState(
+    defaultPolicy.freeze_friday_evening,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -89,6 +93,7 @@ function AdminPolicyDialog({
       setRequireTests(matched.require_tests);
       setSensitivePathsText((matched.sensitive_paths ?? []).join(", "));
       setCustomRules(matched.custom_rules);
+      setFreezeFridayEvening(matched.freeze_friday_evening);
     }
   }
 
@@ -107,6 +112,7 @@ function AdminPolicyDialog({
           .map((item) => item.trim())
           .filter(Boolean),
         custom_rules: customRules.trim(),
+        freeze_friday_evening: freezeFridayEvening,
       };
 
       const res = await clientApiFetch<UpsertPolicyResponse>("/admin/policies", {
@@ -208,6 +214,17 @@ function AdminPolicyDialog({
                       type="checkbox"
                       checked={requireTests}
                       onChange={(e) => setRequireTests(e.target.checked)}
+                    />
+                  </label>
+
+                  <label className={checkboxRowClass}>
+                    <span>
+                      周五 18:00 后封网（非 hotfix/ 分支禁止自动放行）
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={freezeFridayEvening}
+                      onChange={(e) => setFreezeFridayEvening(e.target.checked)}
                     />
                   </label>
 

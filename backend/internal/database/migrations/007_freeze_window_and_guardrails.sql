@@ -1,0 +1,3 @@
+ALTER TABLE repo_policies
+  ADD COLUMN IF NOT EXISTS freeze_friday_evening BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS freeze_until TIMESTAMP NULL;
