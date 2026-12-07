@@ -68,4 +68,17 @@ func TestFeishuService_SendChangeCard(t *testing.T) {
 			t.Fatal("expected error for non-2xx status")
 		}
 	})
+
+	t.Run("200 with nonzero feishu code returns error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"code":19021,"msg":"sign match fail"}`))
+		}))
+		defer srv.Close()
+
+		svc := NewFeishuService(config.Config{FeishuWebhookURL: srv.URL})
+		if err := svc.SendChangeCard(context.Background(), FeishuCardInput{Title: "fail"}); err == nil {
+			t.Fatal("expected error when feishu returns nonzero code")
+		}
+	})
 }

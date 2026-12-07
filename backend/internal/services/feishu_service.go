@@ -179,9 +179,27 @@ func (s *FeishuService) sendWithClient(ctx context.Context, client *http.Client,
 	}
 	defer resp.Body.Close()
 
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("feishu returned %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+		return fmt.Errorf("feishu returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+
+	// 飞书 Webhook 在签名失败、关键词不匹配或限流时 HTTP 状态码仍为 200，需要校验 JSON 中的 code / StatusCode
+	if len(respBody) > 0 {
+		var feishuResp struct {
+			Code          int    `json:"code"`
+			Msg           string `json:"msg"`
+			StatusCode    int    `json:"StatusCode"`
+			StatusMessage string `json:"StatusMessage"`
+		}
+		if json.Unmarshal(respBody, &feishuResp) == nil {
+			if feishuResp.Code != 0 {
+				return fmt.Errorf("feishu api error (code=%d): %s", feishuResp.Code, feishuResp.Msg)
+			}
+			if feishuResp.StatusCode != 0 {
+				return fmt.Errorf("feishu api error (code=%d): %s", feishuResp.StatusCode, feishuResp.StatusMessage)
+			}
+		}
 	}
 	return nil
 }
