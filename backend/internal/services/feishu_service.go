@@ -20,6 +20,7 @@ type FeishuService struct {
 	webhookURL string
 	secret     string
 	httpClient *http.Client
+	safeClient *http.Client
 }
 
 type FeishuCardInput struct {
@@ -28,6 +29,7 @@ type FeishuCardInput struct {
 	RepoName   string
 	BranchName string
 	Author     string
+	Reviewers  []string
 	RiskLevel  string
 	StatusText string
 	Summary    string
@@ -43,6 +45,7 @@ func NewFeishuService(cfg config.Config) *FeishuService {
 		httpClient: &http.Client{
 			Timeout: 8 * time.Second,
 		},
+		safeClient: NewSafeHTTPClient(8 * time.Second),
 	}
 }
 
@@ -50,11 +53,46 @@ func (s *FeishuService) SendChangeCard(ctx context.Context, input FeishuCardInpu
 	if s.webhookURL == "" {
 		return nil
 	}
+	return s.sendWithClient(ctx, s.httpClient, s.webhookURL, s.secret, input)
+}
+
+// SendVerifiedCardTo 校验外部动态配置的 Webhook URL（域名白名单 + 防 SSRF 客户端）后发送卡片。
+func (s *FeishuService) SendVerifiedCardTo(ctx context.Context, webhookURL, secret string, input FeishuCardInput) error {
+	parsed, err := ValidateWebhookURL(webhookURL, DefaultWebhookAllowedHosts)
+	if err != nil {
+		return err
+	}
+	client := s.safeClient
+	if client == nil {
+		client = NewSafeHTTPClient(8 * time.Second)
+	}
+	return s.sendWithClient(ctx, client, parsed.String(), strings.TrimSpace(secret), input)
+}
+
+func (s *FeishuService) sendWithClient(ctx context.Context, client *http.Client, targetURL, secret string, input FeishuCardInput) error {
+	if strings.TrimSpace(targetURL) == "" {
+		return nil
+	}
+
+	reviewersLine := ""
+	if len(input.Reviewers) > 0 {
+		mentions := make([]string, 0, len(input.Reviewers))
+		for _, r := range input.Reviewers {
+			if trimmed := strings.TrimSpace(r); trimmed != "" {
+				mentions = append(mentions, "@"+trimmed)
+			}
+		}
+		if len(mentions) > 0 {
+			reviewersLine = "\n**指定审查人**：" + strings.Join(mentions, " ")
+		}
+	}
+
 	mdContent := fmt.Sprintf(
-		"**仓库**：%s\n**分支**：`%s`\n**提交人**：@%s\n**风险等级**：%s　|　**状态**：%s\n\n**AI 摘要 / 意见**：\n%s",
+		"**仓库**：%s\n**分支**：`%s`\n**提交人**：@%s%s\n**风险等级**：%s　|　**状态**：%s\n\n**AI 摘要 / 意见**：\n%s",
 		valueOrDash(input.RepoName),
 		valueOrDash(input.BranchName),
 		valueOrDash(input.Author),
+		reviewersLine,
 		valueOrDash(input.RiskLevel),
 		valueOrDash(input.StatusText),
 		valueOrDash(input.Summary),
@@ -114,9 +152,9 @@ func (s *FeishuService) SendChangeCard(ctx context.Context, input FeishuCardInpu
 	}
 
 	// 如果在飞书机器人安全设置中开启了“签名校验”，则附带 timestamp 和 sign
-	if s.secret != "" {
+	if secret != "" {
 		ts := strconv.FormatInt(time.Now().Unix(), 10)
-		sign, err := genFeishuSign(s.secret, ts)
+		sign, err := genFeishuSign(secret, ts)
 		if err != nil {
 			return err
 		}
@@ -129,13 +167,13 @@ func (s *FeishuService) SendChangeCard(ctx context.Context, input FeishuCardInpu
 		return fmt.Errorf("marshal feishu card: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.webhookURL, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(raw))
 	if err != nil {
 		return fmt.Errorf("create feishu request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := s.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("call feishu webhook: %w", err)
 	}

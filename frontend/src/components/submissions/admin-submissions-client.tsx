@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import SubmissionDetails from "./submission-details-dialog";
 import AdminPolicyDialog from "./admin-policy-dialog";
+import AdminIntegrationsDialog from "./admin-integrations-dialog";
 import { clientApiFetch } from "@/lib/api/client";
 import { formatServicePackage } from "@/lib/submission-labels";
 
@@ -165,7 +166,10 @@ function AdminSubmissionsClient({
             默认聚焦待人工审批的变更，低风险提交由策略自动放行。
           </p>
         </div>
-        <AdminPolicyDialog initialPolicies={initialPolicies} />
+        <div className="flex flex-wrap gap-2">
+          <AdminIntegrationsDialog />
+          <AdminPolicyDialog initialPolicies={initialPolicies} />
+        </div>
       </section>
 
       <section className={statsGridClass}>

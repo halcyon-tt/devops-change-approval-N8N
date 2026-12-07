@@ -33,6 +33,12 @@ type Config struct {
 	RedisPassword       string
 	FeishuWebhookURL    string
 	FeishuWebhookSecret string
+
+	GitHubAppID             string
+	GitHubAppSlug           string
+	GitHubAppPrivateKey     string
+	GitHubAppPrivateKeyPath string
+	EncryptionMasterKey     string
 }
 
 func Load() (Config, error) {
@@ -62,6 +68,12 @@ func Load() (Config, error) {
 		RedisPassword:       getEnv("REDIS_PASSWORD", ""),
 		FeishuWebhookURL:    getEnv("FEISHU_WEBHOOK_URL", ""),
 		FeishuWebhookSecret: getEnv("FEISHU_WEBHOOK_SECRET", ""),
+
+		GitHubAppID:             getEnv("GITHUB_APP_ID", ""),
+		GitHubAppSlug:           getEnv("GITHUB_APP_SLUG", ""),
+		GitHubAppPrivateKey:     strings.ReplaceAll(getEnv("GITHUB_APP_PRIVATE_KEY", ""), `\n`, "\n"),
+		GitHubAppPrivateKeyPath: getEnv("GITHUB_APP_PRIVATE_KEY_PATH", ""),
+		EncryptionMasterKey:     getEnv("ENCRYPTION_MASTER_KEY", ""),
 	}
 
 	if cfg.DatabaseURL == "" {

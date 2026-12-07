@@ -11,6 +11,7 @@ import {
   formatAssetStatus,
   formatServicePackage,
 } from "@/lib/submission-labels";
+import FileDiffViewer from "./file-diff-viewer";
 
 const detailRowClass =
   "grid gap-1 border-b border-border pb-3 last:border-b-0 last:pb-0";
@@ -219,18 +220,15 @@ function SubmissionDetails({
 
             {isGitHub && (
               <section className={missingItemsSectionClass}>
-                <p className={missingItemsTitleClass}>改动文件列表</p>
-                {changedFiles.length ? (
-                  <div className={missingItemsWrapperClass}>
-                    {changedFiles.map((filePath) => (
-                      <span className={changedFileClass} key={filePath}>
-                        {filePath}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className={emptyMissingItemsClass}>暂无改动文件记录</p>
-                )}
+                <p className={missingItemsTitleClass}>
+                  文件级 Diff 搜索与预览（{changedFiles.length} 个文件）
+                </p>
+                <FileDiffViewer
+                  submissionId={submission.id}
+                  fallbackDiffSummary={submission.diff_summary}
+                  changedFiles={changedFiles}
+                  prUrl={submission.pr_url}
+                />
               </section>
             )}
 
@@ -249,24 +247,11 @@ function SubmissionDetails({
               )}
             </section>
 
-            {submission.diff_summary && (
+            {!isGitHub && submission.diff_summary && (
               <section className={missingItemsSectionClass}>
-                <p className={missingItemsTitleClass}>代码 Diff 预览</p>
-                <div className="max-h-80 overflow-auto border border-border bg-muted/40 p-4 font-mono text-xs leading-5">
-                  {submission.diff_summary.split("\n").map((line, idx) => {
-                    const lineClass = line.startsWith("File: ")
-                      ? "mt-2 first:mt-0 font-semibold text-foreground"
-                      : line.startsWith("+") && !line.startsWith("+++")
-                        ? "bg-emerald-50 text-emerald-800"
-                        : line.startsWith("-") && !line.startsWith("---")
-                          ? "bg-red-50 text-red-700"
-                          : "text-muted-foreground";
-                    return (
-                      <div key={idx} className={`whitespace-pre ${lineClass}`}>
-                        {line || " "}
-                      </div>
-                    );
-                  })}
+                <p className={missingItemsTitleClass}>变更内容预览</p>
+                <div className="max-h-80 overflow-auto border border-border bg-muted/40 p-4 font-mono text-xs leading-5 whitespace-pre-wrap">
+                  {submission.diff_summary}
                 </div>
               </section>
             )}

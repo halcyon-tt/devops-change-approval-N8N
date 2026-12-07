@@ -122,6 +122,17 @@ func (r *SubmissionRepository) ListAll(ctx context.Context) ([]models.Submission
 	return scanSubmissions(rows)
 }
 
+func (r *SubmissionRepository) FindByID(ctx context.Context, submissionID string) (*models.Submission, error) {
+	var submission models.Submission
+	err := r.db.QueryRow(ctx, selectSubmissionSQL()+`
+		WHERE id = $1
+		`, strings.TrimSpace(submissionID)).Scan(scanSubmissionFields(&submission)...)
+	if err != nil {
+		return nil, fmt.Errorf("find submission by id failed:%w", err)
+	}
+	return &submission, nil
+}
+
 func (r *SubmissionRepository) FindByIDForUser(ctx context.Context, submissionID string, userID string) (*models.Submission, error) {
 	var submission models.Submission
 
