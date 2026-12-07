@@ -6,6 +6,7 @@ import { CreateSubmissionResponse, Submission } from "@/types/submissions";
 import { Card, CardContent } from "../ui/card";
 import SubmissionCard from "./submission-card";
 import SubmissionDetails from "./submission-details-dialog";
+import RepoBindingDialog from "./repo-binding-dialog";
 
 const mainClass = "mx-auto grid max-w-7xl gap-6 px-6 py-8 lg:py-10";
 
@@ -51,7 +52,10 @@ function SubmissionPageClient({
             自动同步你在 GitHub 上的分支推送与 PR，查看 AI 风险评估和放行结果。
           </p>
         </div>
-        <CreateSubmissionClient onCreated={handleCreated} />
+        <div className="flex flex-wrap gap-2">
+          <RepoBindingDialog />
+          <CreateSubmissionClient onCreated={handleCreated} />
+        </div>
       </section>
 
       {submissions.length ? (

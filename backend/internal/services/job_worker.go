@@ -16,6 +16,9 @@ type JobWorker struct {
 	db          *pgxpool.Pool
 	n8nService  *N8NService
 	policyRepo  *repositories.PolicyRepository
+	channelRepo *repositories.NotificationChannelRepository
+	fileRepo    *repositories.SubmissionFileRepository
+	crypto      *CryptoService
 	ghStatus    *GitHubStatusService
 	frontendURL string
 	feishu      *FeishuService
@@ -36,8 +39,9 @@ func NewJobWorker(
 	ghStatus *GitHubStatusService,
 	frontendURL string,
 	feishu *FeishuService,
+	opts ...func(*JobWorker),
 ) *JobWorker {
-	return &JobWorker{
+	w := &JobWorker{
 		db:          db,
 		n8nService:  n8nService,
 		policyRepo:  policyRepo,
@@ -45,11 +49,32 @@ func NewJobWorker(
 		frontendURL: strings.TrimRight(frontendURL, "/"),
 		feishu:      feishu,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(w)
+		}
+	}
+	return w
+}
+
+func WithWorkerDynamicChannels(channelRepo *repositories.NotificationChannelRepository, crypto *CryptoService) func(*JobWorker) {
+	return func(w *JobWorker) {
+		w.channelRepo = channelRepo
+		w.crypto = crypto
+	}
+}
+
+func WithWorkerFileRepo(fileRepo *repositories.SubmissionFileRepository) func(*JobWorker) {
+	return func(w *JobWorker) {
+		w.fileRepo = fileRepo
+	}
 }
 
 func (w *JobWorker) Start(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
+	watchdogTicker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	defer watchdogTicker.Stop()
 
 	for {
 		select {
@@ -58,6 +83,8 @@ func (w *JobWorker) Start(ctx context.Context) {
 			return
 		case <-ticker.C:
 			w.processBatch(ctx)
+		case <-watchdogTicker.C:
+			w.sweepStaleAnalyzingSubmissions(ctx)
 		}
 	}
 }
@@ -163,27 +190,43 @@ func (w *JobWorker) executeJob(ctx context.Context, job queuedJob) {
 
 func (w *JobWorker) handleComplianceCheck(ctx context.Context, submissionID string) error {
 	var input N8NReadinessInput
+	var githubRepoID *int64
 	err := w.db.QueryRow(ctx, `
 		SELECT
 					client_name, client_email, service_package, project_goal,
-					desired_timeline, assets_provided, source, repo_name,
+					desired_timeline, assets_provided, source, repo_name, github_repo_id,
 					branch_name, commit_sha, pr_number, pr_url
 				FROM submissions
 				WHERE id = $1
 		`, submissionID).Scan(
 		&input.ClientName, &input.ClientEmail, &input.ServicePackage, &input.ProjectGoal,
-		&input.DesiredTimeline, &input.AssetsProvided, &input.Source, &input.RepoName,
+		&input.DesiredTimeline, &input.AssetsProvided, &input.Source, &input.RepoName, &githubRepoID,
 		&input.BranchName, &input.CommitSHA, &input.PRNumber, &input.PRURL,
 	)
 	if err != nil {
 		return fmt.Errorf("load submission %s: %w", submissionID, err)
 	}
 
-	policy, err := w.policyRepo.FindByRepoOrDefault(ctx, input.RepoName)
+	policy, err := w.policyRepo.FindByRepoIDOrNameOrDefault(ctx, githubRepoID, input.RepoName)
 	if err != nil {
 		return fmt.Errorf("load repo policy: %w", err)
 	}
 	input.Policy = policy
+
+	// Go 后端主动拉取文件级 Diff 并降噪入库 submission_files 子表（主表不再膨胀）
+	var fetchedFiles []models.SubmissionFile
+	if input.Source == "github_webhook" && w.ghStatus != nil {
+		if files, fetchErr := w.ghStatus.FetchSubmissionFiles(ctx, input.RepoName, input.CommitSHA, input.PRNumber, policy.SensitivePaths); fetchErr != nil {
+			log.Printf("fetch submission files failed (%s): %v", submissionID, fetchErr)
+		} else if len(files) > 0 {
+			fetchedFiles = files
+			if w.fileRepo != nil {
+				if saveErr := w.fileRepo.ReplaceForSubmission(ctx, submissionID, files); saveErr != nil {
+					log.Printf("save submission files failed (%s): %v", submissionID, saveErr)
+				}
+			}
+		}
+	}
 
 	res, err := w.n8nService.CheckReadiness(ctx, input)
 	if err != nil {
@@ -198,6 +241,11 @@ func (w *JobWorker) handleComplianceCheck(ctx context.Context, submissionID stri
 	}
 	if res.ChangedFiles == nil {
 		res.ChangedFiles = []string{}
+	}
+	if len(res.ChangedFiles) == 0 && len(fetchedFiles) > 0 {
+		for _, f := range fetchedFiles {
+			res.ChangedFiles = append(res.ChangedFiles, f.Path)
+		}
 	}
 
 	// 确定性静态安全门禁（防止 LLM 幻觉漏放敏感目录、密钥或高危 SQL）
@@ -233,7 +281,7 @@ func (w *JobWorker) handleComplianceCheck(ctx context.Context, submissionID stri
 	}
 	defer tx.Rollback(ctx)
 
-	if _, err := tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		UPDATE submissions
 		SET readiness_status = $2,
 		    missing_items = $3,
@@ -245,9 +293,15 @@ func (w *JobWorker) handleComplianceCheck(ctx context.Context, submissionID stri
 		    diff_summary = $9,
 		    updated_at = NOW()
 		WHERE id = $1
+		  AND admin_status NOT IN ('approved', 'rejected', 'auto_approved')
 	`, submissionID, res.ReadinessStatus, res.MissingItems, res.AISummary,
-		res.RecommendedNextAction, riskLevel, res.ChangedFiles, adminStatus, res.DiffSummary); err != nil {
+		res.RecommendedNextAction, riskLevel, res.ChangedFiles, adminStatus, res.DiffSummary)
+	if err != nil {
 		return fmt.Errorf("update submission: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		// 已被人工审批终态锁定，幂等跳过后续动作
+		return tx.Commit(ctx)
 	}
 
 	if _, err := tx.Exec(ctx, `
@@ -260,25 +314,24 @@ func (w *JobWorker) handleComplianceCheck(ctx context.Context, submissionID stri
 		return err
 	}
 	if adminStatus == models.AdminStatusPending {
-		if w.feishu != nil && adminStatus == models.AdminStatusPending {
-			tpl := "orange"
-			if riskLevel == models.RiskLevelHigh || res.ReadinessStatus == models.ReadinessStatusMissingInfo {
-				tpl = "red"
-			}
-			_ = w.feishu.SendChangeCard(ctx, FeishuCardInput{
-				Title:      "Auto-PR 待人工审批提醒",
-				Template:   tpl,
-				RepoName:   input.RepoName,
-				BranchName: input.BranchName,
-				Author:     input.ClientName,
-				RiskLevel:  riskLevel,
-				StatusText: res.ReadinessStatus,
-				Summary:    res.AISummary,
-				ActionText: res.RecommendedNextAction,
-				AdminURL:   w.frontendURL + "/admin",
-				GitHubURL:  input.PRURL,
-			})
+		tpl := "orange"
+		if riskLevel == models.RiskLevelHigh || res.ReadinessStatus == models.ReadinessStatusMissingInfo {
+			tpl = "red"
 		}
+		w.sendFeishuWithPolicy(ctx, policy, FeishuCardInput{
+			Title:      "Auto-PR 待人工审批提醒",
+			Template:   tpl,
+			RepoName:   input.RepoName,
+			BranchName: input.BranchName,
+			Author:     input.ClientName,
+			Reviewers:  policy.Reviewers,
+			RiskLevel:  riskLevel,
+			StatusText: res.ReadinessStatus,
+			Summary:    res.AISummary,
+			ActionText: res.RecommendedNextAction,
+			AdminURL:   w.frontendURL + "/admin",
+			GitHubURL:  input.PRURL,
+		})
 	}
 	// 回写 GitHub Commit Status（决定 PR 是否放行或阻塞）
 	if w.ghStatus != nil && input.Source == "github_webhook" {
@@ -287,13 +340,13 @@ func (w *JobWorker) handleComplianceCheck(ctx context.Context, submissionID stri
 		case adminStatus == models.AdminStatusAutoApproved:
 			_ = w.ghStatus.SetCommitStatus(ctx, input.RepoName, input.CommitSHA, "success", "Auto-PR Gate: 低风险合规，已自动放行", targetURL)
 			if policy.AutoMergeLowRisk && input.PRNumber > 0 {
-				if mergeErr := w.ghStatus.MergePullRequest(ctx, input.RepoName, input.PRNumber, input.ProjectGoal); mergeErr != nil {
+				if mergeErr := w.ghStatus.MergePullRequest(ctx, input.RepoName, input.PRNumber, input.ProjectGoal, input.CommitSHA); mergeErr != nil {
 					log.Printf("auto merge PR #%d failed: %v", input.PRNumber, mergeErr)
 				} else {
 					_, _ = w.db.Exec(ctx, `
 						INSERT INTO audit_logs (submission_id, actor_id, action, detail)
-						VALUES ($1, NULL, 'auto_merged', jsonb_build_object('pr_number', $2::int))
-					`, submissionID, input.PRNumber)
+						VALUES ($1, NULL, 'auto_merged', jsonb_build_object('pr_number', $2::int, 'sha', $3::text))
+					`, submissionID, input.PRNumber, input.CommitSHA)
 				}
 			}
 		case res.ReadinessStatus == models.ReadinessStatusMissingInfo:
@@ -384,4 +437,59 @@ func (w *JobWorker) handlePostApprovalNotify(ctx context.Context, submissionID s
 	}
 
 	return w.n8nService.NotifyApproval(ctx, input)
+}
+
+func (w *JobWorker) sendFeishuWithPolicy(ctx context.Context, policy *models.RepoPolicy, card FeishuCardInput) {
+	if w.feishu == nil {
+		return
+	}
+	if policy != nil && policy.NotificationChannelID != nil && *policy.NotificationChannelID != "" && w.channelRepo != nil {
+		ch, err := w.channelRepo.FindByID(ctx, *policy.NotificationChannelID)
+		if err == nil && ch != nil && ch.IsEnabled {
+			var secret string
+			if ch.SecretEnc != "" && w.crypto != nil {
+				if dec, decErr := w.crypto.Decrypt(ch.SecretEnc); decErr == nil {
+					secret = dec
+				}
+			}
+			if sendErr := w.feishu.SendVerifiedCardTo(ctx, ch.WebhookURL, secret, card); sendErr != nil {
+				log.Printf("send feishu to dynamic channel %s failed: %v", ch.ID, sendErr)
+			}
+			return
+		}
+	}
+	_ = w.feishu.SendChangeCard(ctx, card)
+}
+
+// sweepStaleAnalyzingSubmissions 巡检长时间停留在 analyzing 状态的僵尸单，超时自动降级为高风险转人工审批。
+func (w *JobWorker) sweepStaleAnalyzingSubmissions(ctx context.Context) {
+	rows, err := w.db.Query(ctx, `
+		UPDATE submissions
+		SET readiness_status = 'missing_info',
+		    risk_level = 'high',
+		    admin_status = 'pending',
+		    ai_summary = CASE WHEN ai_summary = '' THEN 'AI 评估超时或上游不可用，系统已自动降级为高风险并转人工审批。' ELSE ai_summary END,
+		    recommended_next_action = '请负责人手动核查代码变更后审批放行',
+		    updated_at = NOW()
+		WHERE readiness_status = 'analyzing'
+		  AND admin_status NOT IN ('approved', 'rejected', 'auto_approved')
+		  AND updated_at < NOW() - INTERVAL '5 minutes'
+		RETURNING id
+	`)
+	if err != nil {
+		log.Printf("watchdog sweep error: %v", err)
+		return
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var subID string
+		if scanErr := rows.Scan(&subID); scanErr == nil {
+			_, _ = w.db.Exec(ctx, `
+				INSERT INTO audit_logs (submission_id, actor_id, action, detail)
+				VALUES ($1, NULL, 'ai_timeout', '{"reason":"analyzing_timeout_5m"}'::jsonb)
+			`, subID)
+			log.Printf("watchdog downgraded stale analyzing submission %s to high/pending", subID)
+		}
+	}
 }

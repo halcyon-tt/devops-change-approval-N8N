@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"backend/internal/http/middleware"
+	"backend/internal/models"
 	"backend/internal/repositories"
 	sercices "backend/internal/services"
 	services "backend/internal/services"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"net/mail"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
@@ -16,6 +18,9 @@ import (
 
 type SubmissionHandler struct {
 	submissionRepo *repositories.SubmissionRepository
+	fileRepo       *repositories.SubmissionFileRepository
+	policyRepo     *repositories.PolicyRepository
+	ghStatus       *services.GitHubStatusService
 	n8nSercive     *sercices.N8NService
 }
 
@@ -28,10 +33,29 @@ type CreateSubmissionRequest struct {
 	AssetsProvided  string `json:"assets_provided"`
 }
 
-func NewSubmissionHandler(submissionRepo *repositories.SubmissionRepository, n8nService *services.N8NService) *SubmissionHandler {
-	return &SubmissionHandler{
+func NewSubmissionHandler(submissionRepo *repositories.SubmissionRepository, n8nService *services.N8NService, opts ...func(*SubmissionHandler)) *SubmissionHandler {
+	h := &SubmissionHandler{
 		submissionRepo: submissionRepo,
 		n8nSercive:     n8nService,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(h)
+		}
+	}
+	return h
+}
+
+func WithSubmissionFileRepo(fileRepo *repositories.SubmissionFileRepository) func(*SubmissionHandler) {
+	return func(h *SubmissionHandler) {
+		h.fileRepo = fileRepo
+	}
+}
+
+func WithSubmissionDiffBackfill(ghStatus *services.GitHubStatusService, policyRepo *repositories.PolicyRepository) func(*SubmissionHandler) {
+	return func(h *SubmissionHandler) {
+		h.ghStatus = ghStatus
+		h.policyRepo = policyRepo
 	}
 }
 
@@ -116,6 +140,66 @@ func (h *SubmissionHandler) GetMineByID(c fiber.Ctx) error {
 		})
 	}
 	return c.JSON(fiber.Map{"submission": submissions})
+}
+
+func (h *SubmissionHandler) ListFiles(c fiber.Ctx) error {
+	currentUser, ok := middleware.CurrentUserFromContext(c)
+	if !ok {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"message": "Unauthorized"})
+	}
+	if h.fileRepo == nil {
+		return c.JSON(fiber.Map{"files": []any{}})
+	}
+
+	subID := strings.TrimSpace(c.Params("id"))
+	if subID == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"message": "Submission id is required"})
+	}
+
+	ctx := context.Background()
+	var sub *models.Submission
+	var err error
+	// 权限校验：管理员可看任意记录，普通用户仅可查看自己的提交文件
+	if strings.ToLower(currentUser.Role) == "admin" {
+		sub, err = h.submissionRepo.FindByID(ctx, subID)
+	} else {
+		sub, err = h.submissionRepo.FindByIDForUser(ctx, subID, currentUser.ID)
+	}
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"message": "Submission not found"})
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"message": "Failed to verify submission access"})
+	}
+
+	forceRefresh := c.Query("refresh") == "1"
+	files, err := h.fileRepo.ListBySubmissionID(ctx, subID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"message": "Failed to load submission files"})
+	}
+
+	// 若历史记录尚未落库文件级 Diff（或用户主动点刷新），自动从 GitHub 拉取并回填
+	if (len(files) == 0 || forceRefresh) && sub != nil && sub.Source == "github_webhook" && h.ghStatus != nil && sub.RepoName != "" {
+		var sensitivePaths []string
+		if h.policyRepo != nil {
+			if policy, pErr := h.policyRepo.FindByRepoOrDefault(ctx, sub.RepoName); pErr == nil && policy != nil {
+				sensitivePaths = policy.SensitivePaths
+			}
+		}
+		fetchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if fetched, fetchErr := h.ghStatus.FetchSubmissionFiles(fetchCtx, sub.RepoName, sub.CommitSHA, sub.PRNumber, sensitivePaths); fetchErr == nil && len(fetched) > 0 {
+			if saveErr := h.fileRepo.ReplaceForSubmission(ctx, subID, fetched); saveErr == nil {
+				if reloaded, reloadErr := h.fileRepo.ListBySubmissionID(ctx, subID); reloadErr == nil {
+					files = reloaded
+				} else {
+					files = fetched
+				}
+			}
+		}
+	}
+
+	return c.JSON(fiber.Map{"files": files})
 }
 
 func normalizeCreateSubmission(body CreateSubmissionRequest) sercices.N8NReadinessInput {

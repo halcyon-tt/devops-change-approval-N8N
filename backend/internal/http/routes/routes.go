@@ -15,6 +15,8 @@ type RouteDependencies struct {
 	SubmissionHandler      *handlers.SubmissionHandler
 	AdminSubmissionHandler *handlers.AdminSubmissionHandler
 	AdminPolicyHandler     *handlers.AdminPolicyHandler
+	AdminRepositoryHandler *handlers.AdminRepositoryHandler
+	AdminChannelHandler    *handlers.AdminChannelHandler
 	GitHubWebhookHandler   *handlers.GitHubWebhookHandler
 	RedisClient            *redis.Client
 }
@@ -35,6 +37,15 @@ func Register(app *fiber.App, deps RouteDependencies) {
 	}), deps.SubmissionHandler.Create)
 	submissions.Get("/", deps.SubmissionHandler.ListMine)
 	submissions.Get("/:id", deps.SubmissionHandler.GetMineByID)
+	submissions.Get("/:id/files", deps.SubmissionHandler.ListFiles)
+
+	if deps.AdminRepositoryHandler != nil {
+		repos := app.Group("/repositories", deps.AuthMiddleware.RequireAuth())
+		repos.Get("/", deps.AdminRepositoryHandler.ListRepositories)
+		repos.Post("/", deps.AdminRepositoryHandler.BindRepository)
+		repos.Post("/sync", deps.AdminRepositoryHandler.SyncFromGitHubApp)
+		repos.Delete("/:id", deps.AdminRepositoryHandler.DeleteRepository)
+	}
 
 	admin := app.Group("/admin", deps.AuthMiddleware.RequireAuth(), deps.AuthMiddleware.RequireAdmin())
 	admin.Get("/submissions", deps.AdminSubmissionHandler.ListAllSubmissions)
@@ -43,8 +54,26 @@ func Register(app *fiber.App, deps RouteDependencies) {
 	admin.Get("/policies", deps.AdminPolicyHandler.ListPolicies)
 	admin.Put("/policies", deps.AdminPolicyHandler.UpsertPolicy)
 
+	if deps.AdminRepositoryHandler != nil {
+		admin.Get("/repositories", deps.AdminRepositoryHandler.ListRepositories)
+		admin.Post("/repositories", deps.AdminRepositoryHandler.BindRepository)
+		admin.Post("/repositories/sync", deps.AdminRepositoryHandler.SyncFromGitHubApp)
+		admin.Delete("/repositories/:id", deps.AdminRepositoryHandler.DeleteRepository)
+	}
+	if deps.AdminChannelHandler != nil {
+		admin.Get("/channels", deps.AdminChannelHandler.ListChannels)
+		admin.Post("/channels", deps.AdminChannelHandler.CreateChannel)
+		admin.Put("/channels/:id", deps.AdminChannelHandler.UpdateChannel)
+		admin.Delete("/channels/:id", deps.AdminChannelHandler.DeleteChannel)
+		admin.Post("/channels/:id/test", deps.AdminChannelHandler.TestChannel)
+		admin.Get("/audit-logs", deps.AdminChannelHandler.ListAuditLogs)
+	}
+
 	webhooks := app.Group("/webhooks")
 	webhooks.Post("/github", middleware.RateLimit(deps.RedisClient, "gh_webhook", 30, time.Minute, func(c fiber.Ctx) string {
 		return c.IP()
 	}), deps.GitHubWebhookHandler.Handle)
+	webhooks.Post("/github/hook/:hook_uuid", middleware.RateLimit(deps.RedisClient, "gh_webhook", 30, time.Minute, func(c fiber.Ctx) string {
+		return c.IP()
+	}), deps.GitHubWebhookHandler.HandleByHookUUID)
 }

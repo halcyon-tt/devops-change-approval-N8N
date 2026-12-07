@@ -1,8 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
+  NotificationChannelItem,
+  NotificationChannelsResponse,
   RepoPolicy,
+  RepositoriesResponse,
+  RepositoryItem,
   UpsertPolicyInput,
   UpsertPolicyResponse,
 } from "@/types/submissions";
@@ -67,6 +71,15 @@ function AdminPolicyDialog({
   };
 
   const [repoName, setRepoName] = useState(defaultPolicy.repo_name);
+  const [githubRepoId, setGithubRepoId] = useState<number | null>(
+    defaultPolicy.github_repo_id ?? null,
+  );
+  const [notificationChannelId, setNotificationChannelId] = useState<string>(
+    defaultPolicy.notification_channel_id ?? "",
+  );
+  const [reviewersText, setReviewersText] = useState(
+    (defaultPolicy.reviewers ?? []).join(", "),
+  );
   const [autoApproveLowRisk, setAutoApproveLowRisk] = useState(
     defaultPolicy.auto_approve_low_risk,
   );
@@ -81,19 +94,43 @@ function AdminPolicyDialog({
   const [freezeFridayEvening, setFreezeFridayEvening] = useState(
     defaultPolicy.freeze_friday_evening,
   );
+  const [channels, setChannels] = useState<NotificationChannelItem[]>([]);
+  const [boundRepos, setBoundRepos] = useState<RepositoryItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  function selectPolicy(targetRepo: string) {
+  useEffect(() => {
+    if (!open) return;
+    void Promise.all([
+      clientApiFetch<NotificationChannelsResponse>("/admin/channels"),
+      clientApiFetch<RepositoriesResponse>("/admin/repositories"),
+    ])
+      .then(([chRes, repoRes]) => {
+        setChannels(chRes.channels ?? []);
+        setBoundRepos(repoRes.repositories ?? []);
+      })
+      .catch(() => {
+        // 忽略加载辅助下拉项失败，不阻断策略编辑
+      });
+  }, [open]);
+
+  function selectPolicy(targetRepo: string, repoId?: number | null) {
     setRepoName(targetRepo);
     const matched = policies.find((p) => p.repo_name === targetRepo);
     if (matched) {
+      setGithubRepoId(matched.github_repo_id ?? repoId ?? null);
+      setNotificationChannelId(matched.notification_channel_id ?? "");
+      setReviewersText((matched.reviewers ?? []).join(", "));
       setAutoApproveLowRisk(matched.auto_approve_low_risk);
       setAutoMergeLowRisk(matched.auto_merge_low_risk);
       setRequireTests(matched.require_tests);
       setSensitivePathsText((matched.sensitive_paths ?? []).join(", "));
       setCustomRules(matched.custom_rules);
       setFreezeFridayEvening(matched.freeze_friday_evening);
+    } else {
+      setGithubRepoId(repoId ?? null);
+      setNotificationChannelId("");
+      setReviewersText("");
     }
   }
 
@@ -104,6 +141,12 @@ function AdminPolicyDialog({
     try {
       const payload: UpsertPolicyInput = {
         repo_name: repoName.trim() || "default",
+        github_repo_id: githubRepoId,
+        notification_channel_id: notificationChannelId || null,
+        reviewers: reviewersText
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean),
         auto_approve_low_risk: autoApproveLowRisk,
         auto_merge_low_risk: autoMergeLowRisk,
         require_tests: requireTests,
@@ -188,6 +231,51 @@ function AdminPolicyDialog({
                       onChange={(e) => setRepoName(e.target.value)}
                       placeholder="default 或 owner/repo"
                     />
+                    {boundRepos.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {boundRepos.map((r) => (
+                          <button
+                            key={r.github_repo_id}
+                            type="button"
+                            onClick={() => selectPolicy(r.full_name, r.github_repo_id)}
+                            className="border border-border bg-muted/30 px-2 py-1 font-mono text-[11px] hover:bg-muted"
+                          >
+                            + {r.full_name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <div className={fieldGroupClass}>
+                      <Label htmlFor="policy-channel">绑定通知渠道</Label>
+                      <select
+                        id="policy-channel"
+                        value={notificationChannelId}
+                        onChange={(e) => setNotificationChannelId(e.target.value)}
+                        className="h-9 border border-input bg-background px-3 text-sm"
+                      >
+                        <option value="">使用全局默认环境变量渠道</option>
+                        {channels.map((ch) => (
+                          <option key={ch.id} value={ch.id}>
+                            {ch.name} ({ch.channel_type})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className={fieldGroupClass}>
+                      <Label htmlFor="policy-reviewers">
+                        指定审查人（逗号分隔）
+                      </Label>
+                      <Input
+                        id="policy-reviewers"
+                        className={inputClass}
+                        value={reviewersText}
+                        onChange={(e) => setReviewersText(e.target.value)}
+                        placeholder="alice, bob"
+                      />
+                    </div>
                   </div>
 
                   <label className={checkboxRowClass}>
